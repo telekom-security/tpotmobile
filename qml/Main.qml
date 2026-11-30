@@ -117,6 +117,7 @@ ApplicationWindow {
                 source: "../images/telekom-logo-magenta.svg"
                 fillMode: Image.PreserveAspectFit
             }
+            Item { Layout.fillWidth: true }
             Text { text: "T-POT MOBILE"; color: Theme.text; font.pixelSize: root.compact ? 20 : 23; font.weight: Font.Bold }
             Text { visible: !root.compact; text: "dev-24.04.2"; color: Theme.muted; font.pixelSize: 15 }
             Item { Layout.fillWidth: true }
