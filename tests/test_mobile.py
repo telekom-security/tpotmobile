@@ -393,14 +393,38 @@ class QtTests(unittest.TestCase):
             window.setProperty("page", 4)
             for enabled in (False, True):
                 window.setProperty("presentation", enabled)
+                window.setProperty("presentationPaused", enabled)
                 QTest.qWait(30)
                 controls = {item.property("text"): item for item in visual_items(window, "touchControl")}
                 demo = controls["Disable demo" if enabled else "Enable demo"]
                 label = next(child for child in demo.childItems() if child.property("text") == demo.property("text"))
                 self.assertGreaterEqual(demo.width(), label.implicitWidth() + 16)
+                self.assertFalse(controls["Power off"].property("highlighted"))
+                for name in ("Effects on", "Reboot", "Power off", "Boot preview"):
+                    button = controls[name]
+                    self.assertLessEqual(button.mapToScene(QPointF(button.width(), 0)).x(), width)
+                    if width == 1280 or not enabled:
+                        self.assertEqual(button.mapToScene(QPointF()).y(), demo.mapToScene(QPointF()).y())
                 for name in ("Reboot", "Power off"):
                     button = controls[name]
                     self.assertLess(button.mapToScene(QPointF(0, button.height())).y(), height)
+
+    def test_header_separates_data_health_and_alarm_pause(self):
+        backend, _, window = self.load_design(1280, 800)
+        backend.receive_system({"actionMessage": "brightness requested."})
+        data, toggle, *_ = visual_items(window, "statusIcon")
+        data.clicked.emit()
+        self.assertIn("Last event poll:", window.property("statusText"))
+        self.assertNotIn("brightness", window.property("statusText"))
+        toggle.clicked.emit()
+        self.assertFalse(backend.state["following"])
+        held = backend.selected
+        latest = normalize(hit(99)).variant()
+        backend.receive_data({"events": [latest]})
+        self.assertEqual(backend.selected, held)
+        toggle.clicked.emit()
+        self.assertTrue(backend.state["following"])
+        self.assertEqual(backend.selected, latest)
 
     def test_live_follow_and_held_selection(self):
         backend = Backend("normal")

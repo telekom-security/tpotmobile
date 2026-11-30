@@ -44,8 +44,12 @@ ApplicationWindow {
             details.open()
     }
     function showStatus(title, text) { statusTitle = title; statusText = text; statusDialog.open() }
+    function toggleAlarmFollow() {
+        if (!state.following) backend.followLive()
+        else if (backend.selected.identity) backend.selectEvent(backend.selected.identity)
+    }
     function dataStatus() {
-        const alerts = [state.eventsError, state.statsError, state.notice, state.actionMessage].filter(value => value)
+        const alerts = [state.eventsError, state.statsError, state.notice].filter(value => value)
         return alerts.length ? alerts.join("\n") : "Last event poll: " + state.eventAge + "s ago\nLast statistics: " + state.statsAge + "s ago"
     }
     function updateClock() { clockText = Theme.time(Date.now()) }
@@ -122,15 +126,23 @@ ApplicationWindow {
                 Text { text: root.telemetry.externalIp || "n/a"; color: Theme.text; font.family: uiMonoFamily; font.pixelSize: 19; textFormat: Text.PlainText }
             }
             StatusIcon {
-                kind: root.state.fixture ? "fixture" : root.state.eventsError || root.state.eventAge > 15 ? "warning" : "live"
-                accent: root.state.fixture ? "#ffbe77" : root.state.eventsError || root.state.eventAge > 15 ? "#ff725f" : Theme.magenta
+                kind: root.state.fixture ? "fixture" : root.state.eventsError || root.state.statsError || root.state.eventAge > 15 ? "warning" : "healthy"
+                accent: kind === "fixture" ? "#ffbe77" : kind === "warning" ? "#ff725f" : "#78cddd"
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: root.showStatus(root.state.fixture ? "SYNTHETIC FIXTURE" : "DATA STATUS", (root.state.fixture ? "Synthetic development data. Hardware actions disabled.\n" : "") + root.dataStatus())
             }
             StatusIcon {
-                kind: root.state.following ? "live" : "held"
+                kind: root.state.following ? "pause" : "resume"
+                enabled: !root.state.following || !!backend.selected.identity
+                opacity: enabled ? 1 : .4
                 Layout.alignment: Qt.AlignVCenter
-                onClicked: backend.followLive()
+                onClicked: root.toggleAlarmFollow()
+            }
+            Text {
+                text: root.state.following ? "LIVE" : "PAUSED"
+                color: root.state.following ? Theme.text : "#ffbe77"
+                font.pixelSize: 13
+                TapHandler { onTapped: root.toggleAlarmFollow() }
             }
             StatusIcon {
                 kind: "wifi"; value: root.telemetry.signal
@@ -205,7 +217,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Text { text: "ALARM INTELLIGENCE"; color: Theme.muted; font.pixelSize: root.compact ? 12 : 14 }
                             Item { Layout.fillWidth: true }
-                            Text { text: root.state.following ? "◉ LIVE" : "Ⅱ HELD"; color: Theme.text; font.pixelSize: 13; TapHandler { onTapped: backend.followLive() } }
+                            Text { text: root.state.following ? "LIVE" : "PAUSED"; color: Theme.text; font.pixelSize: 13; TapHandler { onTapped: root.toggleAlarmFollow() } }
                         }
                         AlarmDetails {
                             Layout.fillWidth: true; Layout.fillHeight: true
@@ -334,14 +346,14 @@ ApplicationWindow {
                 id: systemColumn
                 width: parent.width; spacing: 12
                 Text { text: "DEVICE HEALTH / PRESENTATION"; color: Theme.magenta; font.pixelSize: 18 }
-                RowLayout {
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
                     TouchButton { text: root.presentation ? "Disable demo" : "Enable demo"; highlighted: root.presentation; onClicked: { root.presentation = !root.presentation; root.presentationPaused = false } }
                     TouchButton { visible: root.presentation && root.presentationPaused; text: "Resume"; onClicked: root.presentationPaused = false }
                     TouchButton { text: root.animationsEnabled ? "Effects on" : "Effects off"; highlighted: root.animationsEnabled; onClicked: root.animationsEnabled = !root.animationsEnabled }
-                }
-                RowLayout {
                     TouchButton { text: "Reboot"; onClicked: { root.powerAction = "reboot"; powerDialog.open() } }
-                    TouchButton { text: "Power off"; highlighted: true; onClicked: { root.powerAction = "poweroff"; powerDialog.open() } }
+                    TouchButton { text: "Power off"; onClicked: { root.powerAction = "poweroff"; powerDialog.open() } }
                     TouchButton { text: "Boot preview"; visible: root.state.fixture; onClicked: root.startupVisible = true }
                 }
                 Text { text: "CPU " + root.number(root.telemetry.cpu, 1) + "% / RAM " + root.number(root.telemetry.ramUsed, 0) + " / " + root.number(root.telemetry.ramTotal, 0) + " MiB / " + root.number(root.telemetry.temperature, 1) + " °C"; color: Theme.text; font.pixelSize: 16 }
@@ -411,7 +423,7 @@ ApplicationWindow {
                 }
                 Text { text: "Battery cap: 60%. Manual override lasts until the next power-source change."; color: Theme.muted; font.pixelSize: 13 }
                 Text { text: "Public IP " + (root.telemetry.externalIp || "n/a") + " / Local IP " + (root.telemetry.localIp || "n/a") + " / Wi-Fi " + root.number(root.telemetry.signal, 0) + "%"; color: Theme.text; font.pixelSize: 16; textFormat: Text.PlainText }
-                Text { Layout.fillWidth: true; text: root.dataStatus() + "\n" + (root.telemetry.error || "") + "\n" + (root.telemetry.networkError || ""); color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 14; textFormat: Text.PlainText }
+                Text { Layout.fillWidth: true; text: [root.dataStatus(), root.state.actionMessage, root.telemetry.error, root.telemetry.networkError].filter(value => value).join("\n"); color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 14; textFormat: Text.PlainText }
                 Repeater {
                     model: root.telemetry.containers || []
                     RowLayout {
@@ -522,13 +534,22 @@ ApplicationWindow {
     }
     Dialog {
         id: powerDialog
-        anchors.centerIn: parent; width: Math.min(480, root.width - 40)
+        anchors.centerIn: parent; width: Math.min(root.compact ? 520 : 560, root.width - 48)
+        padding: 24
         modal: true; title: root.powerAction === "reboot" ? "Reboot device?" : "Power off device?"
+        header: Label {
+            text: powerDialog.title
+            leftPadding: powerDialog.padding; rightPadding: powerDialog.padding
+            topPadding: powerDialog.padding
+            color: Theme.text; font.pixelSize: 24; font.weight: Font.DemiBold
+        }
         contentItem: ColumnLayout {
+            spacing: 22
             Text { Layout.fillWidth: true; text: "This stops all honeypots and data collection."; color: Theme.text; font.pixelSize: 18; wrapMode: Text.Wrap }
             RowLayout {
-                TouchButton { text: "Cancel"; onClicked: powerDialog.close() }
-                TouchButton { text: "Confirm"; highlighted: true; onClicked: { backend.action(root.powerAction); powerDialog.close() } }
+                Layout.fillWidth: true; spacing: 14
+                TouchButton { Layout.fillWidth: true; Layout.preferredWidth: 1; text: "Cancel"; onClicked: powerDialog.close() }
+                TouchButton { Layout.fillWidth: true; Layout.preferredWidth: 1; text: root.powerAction === "reboot" ? "Reboot" : "Power off"; highlighted: true; onClicked: { backend.action(root.powerAction); powerDialog.close() } }
             }
         }
     }

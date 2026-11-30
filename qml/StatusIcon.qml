@@ -28,11 +28,13 @@ Item {
             if (icon.kind === "fixture") {
                 ctx.beginPath(); ctx.moveTo(16, 5); ctx.lineTo(27, 16)
                 ctx.lineTo(16, 27); ctx.lineTo(5, 16); ctx.closePath(); ctx.stroke()
-            } else if (icon.kind === "live") {
+            } else if (icon.kind === "healthy") {
                 ctx.beginPath(); ctx.arc(16, 16, 11, 0, Math.PI * 2); ctx.stroke()
-                ctx.beginPath(); ctx.arc(16, 16, 7, 0, Math.PI * 2); ctx.fill()
-            } else if (icon.kind === "held") {
-                ctx.fillRect(10, 7, 4, 18); ctx.fillRect(18, 7, 4, 18)
+                ctx.beginPath(); ctx.moveTo(10, 16); ctx.lineTo(14, 20); ctx.lineTo(22, 12); ctx.stroke()
+            } else if (icon.kind === "resume") {
+                ctx.beginPath(); ctx.moveTo(10, 6); ctx.lineTo(25, 16); ctx.lineTo(10, 26); ctx.closePath(); ctx.fill()
+            } else if (icon.kind === "pause") {
+                ctx.fillRect(9, 5, 5, 22); ctx.fillRect(18, 5, 5, 22)
             } else if (icon.kind === "warning") {
                 ctx.beginPath(); ctx.arc(16, 16, 11, 0, Math.PI * 2); ctx.stroke()
                 ctx.beginPath(); ctx.moveTo(16, 9); ctx.lineTo(16, 18); ctx.stroke()
@@ -75,6 +77,6 @@ Item {
     Component.onCompleted: drawing.requestPaint()
     TapHandler { onTapped: icon.clicked() }
     Accessible.role: Accessible.Button
-    Accessible.name: kind === "wifi" ? "Wi-Fi details" : kind === "battery" ? charging ? "Battery charging; details" : "Battery details" : kind === "fixture" ? "Synthetic fixture information" : kind === "warning" ? "Data status" : "Follow live"
+    Accessible.name: kind === "wifi" ? "Wi-Fi details" : kind === "battery" ? charging ? "Battery charging; details" : "Battery details" : kind === "fixture" ? "Synthetic fixture information" : kind === "pause" ? "Live; pause alarm details" : kind === "resume" ? "Paused; resume live alarms" : "Data status"
     Accessible.onPressAction: clicked()
 }
