@@ -13,7 +13,7 @@ def create_mercator_map(filename, width, height, latrange_min, latrange_max):
     m = Basemap(projection='merc', llcrnrlat=latrange_min, urcrnrlat=latrange_max,
                 llcrnrlon=-180, urcrnrlon=180, resolution='c', ax=ax)
     m.drawmapboundary(fill_color='black')
-    m.fillcontinents(color=(0.25, 0.25, 0.25), lake_color='black')
+    m.fillcontinents(color='#010e15', lake_color='black')
 
     # Save the figure without white borders
     plt.savefig(filename, format='png', transparent=False, bbox_inches='tight', pad_inches=0, dpi=100)

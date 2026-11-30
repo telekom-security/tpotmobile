@@ -34,8 +34,13 @@ def main() -> int:
     application = QGuiApplication([sys.argv[0]])
     application.setApplicationName("T-Pot Mobile")
     application.setOrganizationName("Telekom Security")
+    font_dir = Path(__file__).parent / "fonts"
+    for filename in ("AtkinsonHyperlegibleNext.ttf", "RussoOne-Regular.ttf"):
+        if QFontDatabase.addApplicationFont(str(font_dir / filename)) < 0:
+            logging.error("Unable to load bundled UI font: %s", filename)
+            return 1
     families = QFontDatabase.families()
-    ui_font = "DejaVu Sans" if "DejaVu Sans" in families else "Helvetica" if "Helvetica" in families else families[0]
+    ui_font = "Atkinson Hyperlegible Next"
     application.setFont(QFont(ui_font))
     mono_font = next((family for family in ("DejaVu Sans Mono", "Menlo", "Liberation Mono") if family in families), ui_font)
     backend = Backend(args.scenario if args.fixture else None)

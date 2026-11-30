@@ -180,7 +180,7 @@ for group in video render input i2c; do
 done
 sudo install -d -m 755 /opt/tpotmobile /usr/local/libexec
 sudo install -m 644 "$SOURCE/display.py" "$SOURCE/requirements.txt" /opt/tpotmobile/
-for directory in modules qml images flags; do
+for directory in modules qml images flags fonts; do
     sudo install -d -m 755 "/opt/tpotmobile/$directory"
     if [[ $directory == modules ]]; then
         sudo install -m 644 "$SOURCE"/modules/*.py /opt/tpotmobile/modules/

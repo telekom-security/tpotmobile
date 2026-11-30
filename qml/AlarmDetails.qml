@@ -17,14 +17,14 @@ Flickable {
         if (!event.identity)
             return []
         const base = [
-            {label: "SOURCE IP", value: event.sourceIp || "Unknown"},
-            {label: "SERVICE", value: Theme.service(event)},
-            {label: "REPUTATION", value: event.reputation || "Unknown", accent: "#ffbe77"}
+            {label: "SOURCE IP", value: event.sourceIp || "Unknown", accent: Theme.key},
+            {label: "SERVICE", value: Theme.service(event), accent: Theme.serviceColor(event.protocol)},
+            {label: "REPUTATION", value: event.reputation || "Unknown", accent: Theme.warn}
         ]
         if (!compact || expanded)
             base.push({label: "GEO COORDINATES", value: Theme.coordinates(event)})
-        base.push({label: "USERNAME", value: event.username || "--", accent: "#ff92c7"})
-        base.push({label: "PASSWORD", value: event.password || "--", accent: "#ff92c7"})
+        base.push({label: "USERNAME", value: event.username || "--", accent: Theme.rose})
+        base.push({label: "PASSWORD", value: event.password || "--", accent: Theme.rose})
         return base
     }
     ColumnLayout {
@@ -65,7 +65,7 @@ Flickable {
                     textFormat: Text.PlainText
                 }
             }
-            Text { text: view.event.honeypot || ""; color: Theme.honeypotColor(text); font.pixelSize: view.compact ? 14 : 18; textFormat: Text.PlainText }
+            Text { text: view.event.honeypot || ""; color: Theme.text; font.pixelSize: view.compact ? 14 : 18; textFormat: Text.PlainText }
         }
         GridLayout {
             Layout.fillWidth: true

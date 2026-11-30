@@ -341,7 +341,10 @@ class QtTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.application = QGuiApplication.instance() or QGuiApplication([])
-        cls.application.setFont(QFont(QFontDatabase.families()[0]))
+        for path in (ROOT / "fonts").glob("*.ttf"):
+            if QFontDatabase.addApplicationFont(str(path)) < 0:
+                raise RuntimeError(f"Cannot load test UI font: {path}")
+        cls.application.setFont(QFont("Atkinson Hyperlegible Next"))
 
     def load_design(self, width=800, height=480):
         backend = Backend("normal")
@@ -389,13 +392,15 @@ class QtTests(unittest.TestCase):
 
     def test_system_actions_fit_above_fold(self):
         for width, height in ((800, 480), (1280, 800)):
-            _, _, window = self.load_design(width, height)
+            backend, _, window = self.load_design(width, height)
             window.setProperty("page", 4)
             for enabled in (False, True):
                 window.setProperty("presentation", enabled)
-                window.setProperty("presentationPaused", enabled)
+                if enabled:
+                    backend.pauseStream()
                 QTest.qWait(30)
                 controls = {item.property("text"): item for item in visual_items(window, "touchControl")}
+                self.assertNotIn("Resume", controls)
                 demo = controls["Disable demo" if enabled else "Enable demo"]
                 label = next(child for child in demo.childItems() if child.property("text") == demo.property("text"))
                 self.assertGreaterEqual(demo.width(), label.implicitWidth() + 16)
@@ -409,6 +414,34 @@ class QtTests(unittest.TestCase):
                     button = controls[name]
                     self.assertLess(button.mapToScene(QPointF(0, button.height())).y(), height)
 
+    def test_effects_toggle_does_not_interrupt_demo_rotation(self):
+        for width, height in ((800, 480), (1280, 800)):
+            backend, _, window = self.load_design(width, height)
+            window.setProperty("page", 4)
+            QTest.qWait(30)
+            def tap(text, control="touchControl"):
+                button = next(item for item in visual_items(window, control)
+                              if item.isVisible() and item.property("text") == text)
+                point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point.toPoint())
+                QTest.qWait(30)
+            tap("Enable demo")
+            for label, expected in (("Effects on", False), ("Effects off", True)):
+                tap(label)
+                self.assertEqual(window.property("animationsEnabled"), expected)
+                self.assertTrue(window.property("presentation"))
+                self.assertTrue(backend.state["following"])
+            tap("Overview", "navigationButton")
+            timer = window.findChild(QObject, "presentationTimer")
+            self.assertFalse(timer.property("running"))
+            toggle = visual_items(window, "statusIcon")[1]
+            for following in (True, False, True):
+                point = toggle.mapToScene(QPointF(toggle.width() / 2, 23)).toPoint()
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+                QTest.qWait(20)
+                self.assertEqual(backend.state["following"], following)
+                self.assertEqual(timer.property("running"), following)
+
     def test_header_separates_data_health_and_alarm_pause(self):
         backend, _, window = self.load_design(1280, 800)
         backend.receive_system({"actionMessage": "brightness requested."})
@@ -419,12 +452,15 @@ class QtTests(unittest.TestCase):
         toggle.clicked.emit()
         self.assertFalse(backend.state["following"])
         held = backend.selected
+        frozen = list(backend.events.rows)
         latest = normalize(hit(99)).variant()
         backend.receive_data({"events": [latest]})
+        self.assertEqual(backend.events.rows, frozen)
         self.assertEqual(backend.selected, held)
         toggle.clicked.emit()
         self.assertTrue(backend.state["following"])
         self.assertEqual(backend.selected, latest)
+        self.assertEqual(backend.events.rows, [latest])
 
     def test_live_follow_and_held_selection(self):
         backend = Backend("normal")
@@ -473,7 +509,11 @@ class QtTests(unittest.TestCase):
             image = window.grabWindow()
             painted_heights = []
             for icon in icons:
-                self.assertEqual((icon.width(), icon.height()), (46, 46))
+                self.assertEqual(icon.height(), 46)
+                if icon.property("kind") == "pause":
+                    self.assertGreater(icon.width(), 46)
+                else:
+                    self.assertEqual(icon.width(), 46)
                 origin = icon.mapToScene(QPointF(0, 0))
                 pixels = []
                 for y in range(46):
@@ -486,6 +526,14 @@ class QtTests(unittest.TestCase):
                 self.assertLessEqual(abs((top + bottom + 1) / 2 - 23), 2)
                 painted_heights.append(bottom - top + 1)
             self.assertLessEqual(max(painted_heights) - min(painted_heights), 4)
+            toggle, wifi = icons[1:3]
+            wifi_x = wifi.mapToScene(QPointF()).x()
+            for following in (False, True):
+                point = toggle.mapToScene(QPointF(toggle.width() - 12, 23)).toPoint()
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+                QTest.qWait(20)
+                self.assertEqual(backend.state["following"], following)
+                self.assertEqual(wifi.mapToScene(QPointF()).x(), wifi_x)
 
     def test_event_outline_is_rounded_and_selection_is_stronger(self):
         backend, engine, window = self.load_design(1280, 800)
@@ -846,7 +894,7 @@ class QtTests(unittest.TestCase):
                 timer.setProperty("interval", 30)
                 window.setProperty("presentation", True)
                 QTest.qWait(80)
-                window.setProperty("presentationPaused", True)
+                backend.pauseStream()
                 paused_page = window.property("page")
                 QTest.qWait(80)
                 self.assertEqual(window.property("page"), paused_page)

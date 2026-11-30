@@ -320,7 +320,7 @@ class Backend(QObject):
             "system": {"battery": {}, "history": [], "containers": []},
             "notice": "", "eventAge": -1, "statsAge": -1, "actionMessage": "",
             "statsRevision": 0, "systemRevision": 0, "chartTimeframe": "1h",
-            "following": True,
+            "following": True, "streamPaused": False,
             "recentEvents": [],
             "eventsRevision": 0,
         }
@@ -364,7 +364,7 @@ class Backend(QObject):
             worker.wait()
 
     def advance_alarm(self) -> None:
-        if self.pending_events is None:
+        if self.pending_events is None or self._state["streamPaused"]:
             return
         self.model.update(self.pending_events)
         self.pending_events = None
@@ -462,7 +462,15 @@ class Backend(QObject):
         self.stateChanged.emit()
 
     @pyqtSlot()
+    def pauseStream(self) -> None:
+        self.alarm_timer.stop()
+        self._state["following"] = False
+        self._state["streamPaused"] = True
+        self.stateChanged.emit()
+
+    @pyqtSlot()
     def followLive(self) -> None:
+        self._state["streamPaused"] = False
         self._state["following"] = True
         if self.pending_events is None:
             self.pending_events = list(self.model.rows)

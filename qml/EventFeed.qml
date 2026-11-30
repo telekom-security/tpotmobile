@@ -51,10 +51,10 @@ GridView {
         width: feed.cellWidth - (feed.columns === 2 ? 10 : 0)
         height: feed.cellHeight - 8
         radius: 8
-        readonly property color accent: Theme.honeypotColor(honeypot)
+        readonly property color accent: Theme.serviceColor(protocol)
         readonly property bool chosen: backend.state.following ? index === 0 : backend.selected.identity === identity
-        color: chosen ? "#241825" : "#191621"
-        border.color: chosen ? accent : Qt.rgba(accent.r, accent.g, accent.b, .4)
+        color: chosen ? Theme.comb : Theme.panel
+        border.color: chosen ? Theme.magenta : Theme.line
         border.width: chosen ? 2 : 1
         Image {
             id: flag
@@ -74,7 +74,7 @@ GridView {
             Text {
                 width: parent.width - clock.width - 10
                 text: row.honeypot + " / " + row.protocol
-                color: Theme.honeypotColor(row.honeypot)
+                color: row.accent
                 font.pixelSize: feed.expanded ? 20 : 19
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
@@ -85,7 +85,7 @@ GridView {
                 objectName: "eventTimestamp"
                 anchors.right: parent.right
                 text: Theme.time(row.timestamp)
-                color: "#d1bdce"; font.family: uiMonoFamily
+                color: Theme.muted; font.family: uiMonoFamily
                 font.pixelSize: feed.expanded && feed.compact ? 16 : 18
             }
             Text {
@@ -101,7 +101,7 @@ GridView {
                 x: feed.expanded && feed.compact ? parent.width * .6 + 6 : 0
                 width: parent.width - x
                 text: row.reputation
-                color: "#edc795"; font.pixelSize: feed.expanded ? 16 : 14
+                color: Theme.rose; font.pixelSize: feed.expanded ? 16 : 14
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
             }

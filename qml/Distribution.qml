@@ -96,7 +96,7 @@ Panel {
                                 width: flagImage.paintedWidth
                                 height: flagImage.paintedHeight
                                 color: "transparent"
-                                border.color: "#55475b"
+                                border.color: Theme.petrol
                                 visible: flagImage.status === Image.Ready
                             }
                         }

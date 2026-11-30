@@ -1,12 +1,35 @@
 .pragma library
 
-const background = "#080a10"
-const panel = "#12141e"
-const line = "#2c2538"
-const muted = "#b9b1c1"
+const background = "#000000"
+const panel = "#010e15"
+const comb = "#1c000e"
+const line = "#38001d"
+const wax = "#67003a"
+const petrol = "#014463"
+const key = "#5b9cc4"
+const muted = "#97b4d3"
 const magenta = "#e20074"
-const text = "#eee9f1"
-const palette = ["#e20074", "#eda74c", "#78cddd", "#a48bec", "#8bca91", "#dc829d"]
+const text = "#eceff9"
+const rose = "#e89bc2"
+const ash = "#a2a2ad"
+const other = "#7a7a85"
+const ok = "#3fa34d"
+const warn = "#f4b400"
+const error = "#e8453c"
+const veil = "#cc000000"
+const displayFont = "Russo One"
+const palette = [magenta, warn, key, rose, ok, muted]
+// Use the protocol names emitted by Mobile, without changing its port classification.
+const serviceColors = {
+    SSH: magenta, TELNET: magenta, ANDROID: magenta,
+    HTTP: key, HTTPS: key, FTP: text, SMB: text, RDP: rose, VNC: rose,
+    DATABASE: warn, REDIS: warn, MEDICAL: ok, PRINTER: ok,
+    EMAIL: "#a77cff", DNS: "#35c8bc", SNMP: "#35c8bc", VOIP: "#65b7f0"
+}
+function serviceColor(protocol) {
+    const name = String(protocol || "").split(" / ")[0]
+    return Object.prototype.hasOwnProperty.call(serviceColors, name) ? serviceColors[name] : other
+}
 const known = {"cowrie": palette[0], "dionaea": palette[1], "tanner": palette[2], "honeytrap": palette[3]}
 
 function honeypotColor(name) {

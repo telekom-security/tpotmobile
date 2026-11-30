@@ -27,7 +27,7 @@ Canvas {
             return
         if (grid) {
             ctx.font = (compact ? "11" : "13") + "px monospace"
-            ctx.strokeStyle = "#37303f"; ctx.fillStyle = Theme.muted; ctx.lineWidth = .5
+            ctx.strokeStyle = Theme.line; ctx.fillStyle = Theme.muted; ctx.lineWidth = .5
             for (let i = 0; i <= 4; ++i) {
                 const y = top + (bottom - top) * i / 4
                 ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()

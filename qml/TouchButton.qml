@@ -1,23 +1,24 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: control
     objectName: "touchControl"
     property string text: ""
     property bool highlighted: false
-    property color accent: "#e20074"
+    property color accent: Theme.magenta
     signal clicked()
     implicitWidth: Math.max(120, Math.ceil(label.implicitWidth) + 24)
     implicitHeight: 60
-    radius: 10
-    color: handler.pressed ? "#302537" : highlighted ? accent : "#17131e"
-    border.color: highlighted ? accent : "#49404e"
+    radius: height / 2
+    color: handler.pressed || highlighted ? Theme.comb : Theme.background
+    border.color: handler.pressed || highlighted || activeFocus ? accent : Theme.petrol
     opacity: enabled ? 1 : 0.4
     Text {
         id: label
         anchors.centerIn: parent
         text: control.text
-        color: "#ffffff"
+        color: highlighted ? Theme.text : Theme.muted
         font.pixelSize: 18
         font.weight: Font.DemiBold
         textFormat: Text.PlainText

@@ -71,7 +71,7 @@ Item {
             const known = typeof event.destinationLatitude === "number" && typeof event.destinationLongitude === "number"
             const source = project(event.latitude, event.longitude)
             const target = known ? project(event.destinationLatitude, event.destinationLongitude) : source
-            flights.itemAt(nextFlight).start(source, target, known, Theme.honeypotColor(event.honeypot))
+            flights.itemAt(nextFlight).start(source, target, known, Theme.serviceColor(event.protocol))
             nextFlight = (nextFlight + 1) % 3
             if (++started === 3)
                 break
@@ -100,6 +100,7 @@ Item {
             objectName: "mapMarker"
             required property string identity
             required property string honeypot
+            required property string protocol
             required property var latitude
             required property var longitude
             required property int index
@@ -112,7 +113,7 @@ Item {
                 anchors.fill: parent
                 visible: markerLabel.visible
                 ShapePath {
-                    strokeColor: Theme.honeypotColor(marker.honeypot)
+                    strokeColor: Theme.serviceColor(marker.protocol)
                     strokeWidth: 1
                     fillColor: "transparent"
                     startX: 24; startY: 24
@@ -122,7 +123,7 @@ Item {
                     }
                 }
             }
-            Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.honeypotColor(marker.honeypot) }
+            Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.serviceColor(marker.protocol) }
             Text {
                 id: markerLabel
                 objectName: "mapLabel"
@@ -144,11 +145,11 @@ Item {
         visible: image.status === Image.Ready && !!map.destinationEvent
         x: location.x - 6; y: location.y - 6
         width: 12; height: 12
-        Rectangle { anchors.fill: parent; color: "#fff" }
+        Rectangle { anchors.fill: parent; color: Theme.magenta }
         Shape {
             anchors.fill: parent
             ShapePath {
-                strokeColor: "#fff"; strokeWidth: 1; fillColor: "transparent"
+                strokeColor: Theme.text; strokeWidth: 1; fillColor: "transparent"
                 startX: 6; startY: 6
                 PathLine {
                     x: Math.max(sensorLabel.x, Math.min(6, sensorLabel.x + sensorLabel.width))
@@ -179,6 +180,6 @@ Item {
         anchors.centerIn: parent
         visible: image.status === Image.Error
         text: "Map asset unavailable; see application log."
-        color: "#ff725f"; font.pixelSize: 18
+        color: Theme.error; font.pixelSize: 18
     }
 }

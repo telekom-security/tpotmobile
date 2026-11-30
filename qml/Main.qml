@@ -16,7 +16,7 @@ ApplicationWindow {
     palette.base: Theme.background
     palette.text: Theme.text
     palette.windowText: Theme.text
-    palette.button: "#191621"
+    palette.button: Theme.panel
     palette.buttonText: Theme.text
     palette.highlight: Theme.magenta
     font.family: uiFontFamily
@@ -24,7 +24,6 @@ ApplicationWindow {
     readonly property bool compact: width < 1000
     property int page: 0
     property bool presentation: false
-    property bool presentationPaused: false
     property bool startupVisible: true
     property bool startupComplete: false
     property bool startupPainted: false
@@ -38,6 +37,11 @@ ApplicationWindow {
     readonly property var telemetry: state.system
     function number(value, digits) { return typeof value === "number" ? value.toFixed(digits) : "n/a" }
     function navigate(destination) { page = destination; chartExpanded = false }
+    function navigateManually(destination) {
+        if (presentation && state.following)
+            backend.pauseStream()
+        navigate(destination)
+    }
     function openEvent(identity) {
         backend.selectEvent(identity)
         if (page === 1 || page === 2)
@@ -46,7 +50,7 @@ ApplicationWindow {
     function showStatus(title, text) { statusTitle = title; statusText = text; statusDialog.open() }
     function toggleAlarmFollow() {
         if (!state.following) backend.followLive()
-        else if (backend.selected.identity) backend.selectEvent(backend.selected.identity)
+        else backend.pauseStream()
     }
     function dataStatus() {
         const alerts = [state.eventsError, state.statsError, state.notice].filter(value => value)
@@ -65,12 +69,11 @@ ApplicationWindow {
             finishStartup()
         }
     }
-    PointHandler { onActiveChanged: if (active && root.presentation) root.presentationPaused = true }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
     Timer {
         objectName: "presentationTimer"
         interval: 20000; repeat: true
-        running: root.presentation && !root.presentationPaused && !root.startupVisible && !root.chartExpanded
+        running: root.presentation && root.state.following && !root.startupVisible && !root.chartExpanded
                  && !details.opened && !statusDialog.opened && !powerDialog.opened
         onTriggered: root.navigate(root.page >= 3 ? 0 : root.page + 1)
     }
@@ -87,7 +90,7 @@ ApplicationWindow {
         onHeightChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height); ctx.strokeStyle = "#571a40"; ctx.lineWidth = .7
+            ctx.clearRect(0, 0, width, height); ctx.strokeStyle = Theme.line; ctx.lineWidth = .7
             for (let x = width * .65; x < width + 70; x += 92)
                 for (let y = 0; y < height + 80; y += 80) {
                     ctx.beginPath(); ctx.moveTo(x + 23, y + 1); ctx.lineTo(x + 69, y + 1)
@@ -118,32 +121,28 @@ ApplicationWindow {
                 fillMode: Image.PreserveAspectFit
             }
             Item { Layout.fillWidth: true }
-            Text { text: "T-POT MOBILE"; color: Theme.text; font.pixelSize: root.compact ? 20 : 23; font.weight: Font.Bold }
+            Text { text: "T-POT MOBILE"; color: Theme.text; font.family: Theme.displayFont; font.pixelSize: root.compact ? 20 : 23 }
             Text { visible: !root.compact; text: "dev-24.04.2"; color: Theme.muted; font.pixelSize: 15 }
             Item { Layout.fillWidth: true }
             Column {
                 visible: !root.compact
                 Text { text: "PUBLIC IP"; color: Theme.muted; font.pixelSize: 11 }
-                Text { text: root.telemetry.externalIp || "n/a"; color: Theme.text; font.family: uiMonoFamily; font.pixelSize: 19; textFormat: Text.PlainText }
+                Text { text: root.telemetry.externalIp || "n/a"; color: Theme.key; font.family: uiMonoFamily; font.pixelSize: 19; textFormat: Text.PlainText }
             }
             StatusIcon {
                 kind: root.state.fixture ? "fixture" : root.state.eventsError || root.state.statsError || root.state.eventAge > 15 ? "warning" : "healthy"
-                accent: kind === "fixture" ? "#ffbe77" : kind === "warning" ? "#ff725f" : "#78cddd"
+                accent: kind === "fixture" ? Theme.warn : kind === "warning" ? Theme.error : Theme.ok
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: root.showStatus(root.state.fixture ? "SYNTHETIC FIXTURE" : "DATA STATUS", (root.state.fixture ? "Synthetic development data. Hardware actions disabled.\n" : "") + root.dataStatus())
             }
             StatusIcon {
                 kind: root.state.following ? "pause" : "resume"
+                followLabel: root.state.following ? "LIVE" : root.state.streamPaused ? "PAUSED" : "HELD"
+                accent: root.state.following ? Theme.magenta : Theme.warn
                 enabled: !root.state.following || !!backend.selected.identity
                 opacity: enabled ? 1 : .4
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: root.toggleAlarmFollow()
-            }
-            Text {
-                text: root.state.following ? "LIVE" : "PAUSED"
-                color: root.state.following ? Theme.text : "#ffbe77"
-                font.pixelSize: 13
-                TapHandler { onTapped: root.toggleAlarmFollow() }
             }
             StatusIcon {
                 kind: "wifi"; value: root.telemetry.signal
@@ -176,7 +175,7 @@ ApplicationWindow {
                     objectName: "navigationButton"
                     Layout.fillWidth: true; Layout.fillHeight: true
                     text: modelData; highlighted: root.page === index
-                    onClicked: root.navigate(index)
+                    onClicked: root.navigateManually(index)
                 }
             }
         }
@@ -210,15 +209,15 @@ ApplicationWindow {
                 Panel {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     Layout.preferredWidth: root.compact ? 480 : 720
-                    border.color: Theme.honeypotColor(backend.selected.honeypot)
+                    border.color: Theme.line
                     ColumnLayout {
                         anchors.fill: parent; anchors.margins: root.compact ? 10 : 16
                         spacing: root.compact ? 7 : 12
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "ALARM INTELLIGENCE"; color: Theme.muted; font.pixelSize: root.compact ? 12 : 14 }
+                            Text { text: "ALARM INTELLIGENCE"; color: Theme.muted; font.family: Theme.displayFont; font.pixelSize: root.compact ? 12 : 14 }
                             Item { Layout.fillWidth: true }
-                            Text { text: root.state.following ? "LIVE" : "PAUSED"; color: Theme.text; font.pixelSize: 13; TapHandler { onTapped: root.toggleAlarmFollow() } }
+                            Text { text: root.state.following ? "LIVE" : root.state.streamPaused ? "PAUSED" : "HELD"; color: Theme.text; font.pixelSize: 13; TapHandler { onTapped: root.toggleAlarmFollow() } }
                         }
                         AlarmDetails {
                             Layout.fillWidth: true; Layout.fillHeight: true
@@ -237,7 +236,7 @@ ApplicationWindow {
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 12
                             spacing: 9
-                            Text { text: "ATTACK STREAM"; color: Theme.muted; font.pixelSize: 13 }
+                            Text { text: "ATTACK STREAM"; color: Theme.muted; font.family: Theme.displayFont; font.pixelSize: 13 }
                             EventFeed { Layout.fillWidth: true; Layout.fillHeight: true; onSelected: identity => root.openEvent(identity) }
                         }
                     }
@@ -248,7 +247,7 @@ ApplicationWindow {
                         Layout.preferredHeight: root.compact ? 280 : 178
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: root.compact ? 10 : 16
-                            Text { text: "ACTIVITY / LAST " + root.state.chartTimeframe + (root.state.statsError ? "  !" : "   ↗"); color: root.state.statsError ? "#ffbe77" : Theme.muted; font.pixelSize: root.compact ? 12 : 14 }
+                            Text { text: "ACTIVITY / LAST " + root.state.chartTimeframe + (root.state.statsError ? "  !" : "   ↗"); color: root.state.statsError ? Theme.warn : Theme.muted; font.pixelSize: root.compact ? 12 : 14 }
                             Chart {
                                 Layout.fillWidth: true; Layout.fillHeight: true
                                 values: root.state.timeline; times: root.state.timelineTimes
@@ -322,8 +321,8 @@ ApplicationWindow {
                                 }
                                 Rectangle {
                                     objectName: "portTrack"
-                                    Layout.fillWidth: true; height: 12; color: "#26202e"; radius: 4
-                                    Rectangle { objectName: "portFill"; width: parent.width * modelData.count / Math.max(1, ...root.state.services.map(entry => entry.count)); height: parent.height; color: Theme.palette[index % Theme.palette.length]; radius: 4 }
+                                    Layout.fillWidth: true; height: 12; color: Theme.line; radius: 4
+                                    Rectangle { objectName: "portFill"; width: parent.width * modelData.count / Math.max(1, ...root.state.services.map(entry => entry.count)); height: parent.height; color: Theme.serviceColor(modelData.name); radius: 4 }
                                 }
                                 Text {
                                     objectName: "portValue"
@@ -350,8 +349,7 @@ ApplicationWindow {
                 Flow {
                     Layout.fillWidth: true
                     spacing: 5
-                    TouchButton { text: root.presentation ? "Disable demo" : "Enable demo"; highlighted: root.presentation; onClicked: { root.presentation = !root.presentation; root.presentationPaused = false } }
-                    TouchButton { visible: root.presentation && root.presentationPaused; text: "Resume"; onClicked: root.presentationPaused = false }
+                    TouchButton { text: root.presentation ? "Disable demo" : "Enable demo"; highlighted: root.presentation; onClicked: root.presentation = !root.presentation }
                     TouchButton { text: root.animationsEnabled ? "Effects on" : "Effects off"; highlighted: root.animationsEnabled; onClicked: root.animationsEnabled = !root.animationsEnabled }
                     TouchButton { text: "Reboot"; onClicked: { root.powerAction = "reboot"; powerDialog.open() } }
                     TouchButton { text: "Power off"; onClicked: { root.powerAction = "poweroff"; powerDialog.open() } }
@@ -359,7 +357,7 @@ ApplicationWindow {
                 }
                 Text { text: "CPU " + root.number(root.telemetry.cpu, 1) + "% / RAM " + root.number(root.telemetry.ramUsed, 0) + " / " + root.number(root.telemetry.ramTotal, 0) + " MiB / " + root.number(root.telemetry.temperature, 1) + " °C"; color: Theme.text; font.pixelSize: 16 }
                 Text { text: "Battery estimate " + root.number(root.telemetry.battery.percentage, 0) + "% / " + root.number(root.telemetry.battery.watts, 2) + " W / " + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "Unknown"); color: Theme.text; font.pixelSize: 16 }
-                Chart { Layout.fillWidth: true; Layout.preferredHeight: 65; values: root.telemetry.history; revision: root.state.systemRevision; accent: "#78cddd" }
+                Chart { Layout.fillWidth: true; Layout.preferredHeight: 65; values: root.telemetry.history; revision: root.state.systemRevision; accent: Theme.key }
                 Text { text: "Valid power readings / trailing 10 minutes"; color: Theme.muted; font.pixelSize: 13 }
                 RowLayout {
                     Text { text: "Brightness"; color: Theme.text }
@@ -430,7 +428,7 @@ ApplicationWindow {
                     RowLayout {
                         required property var modelData
                         Text { Layout.preferredWidth: 160; text: modelData.name; color: Theme.text; elide: Text.ElideRight; textFormat: Text.PlainText }
-                        Text { text: modelData.state; color: modelData.state === "running" ? "#78cddd" : "#ffbe77"; textFormat: Text.PlainText }
+                        Text { text: modelData.state; color: modelData.state === "running" ? Theme.ok : Theme.warn; textFormat: Text.PlainText }
                         Text { Layout.fillWidth: true; text: modelData.status; color: Theme.muted; elide: Text.ElideRight; textFormat: Text.PlainText }
                     }
                 }
@@ -447,8 +445,8 @@ ApplicationWindow {
                     anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 16
                     Text { text: "GLOBAL ATTACK RADAR" + (root.state.fixture ? " / FIXTURE" : ""); color: Theme.text; font.pixelSize: root.compact ? 16 : 19; style: Text.Outline; styleColor: Theme.background }
                     Item { Layout.fillWidth: true }
-                    Text { text: root.state.eventsError || root.state.eventAge > 15 ? "!" : "●"; color: root.state.eventsError || root.state.eventAge > 15 ? "#ff725f" : Theme.magenta; font.pixelSize: 24; TapHandler { onTapped: root.showStatus("DATA STATUS", root.dataStatus()) } }
-                    TouchButton { implicitHeight: 52; text: "← Back"; onClicked: root.navigate(0) }
+                    Text { text: root.state.eventsError || root.state.eventAge > 15 ? "!" : "●"; color: root.state.eventsError || root.state.eventAge > 15 ? Theme.error : Theme.magenta; font.pixelSize: 24; TapHandler { onTapped: root.showStatus("DATA STATUS", root.dataStatus()) } }
+                    TouchButton { implicitHeight: 52; text: "← Back"; onClicked: root.navigateManually(0) }
                 }
                 RowLayout {
                     anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
@@ -460,10 +458,10 @@ ApplicationWindow {
                             required property var modelData
                             readonly property var event: modelData
                             Layout.fillWidth: true; Layout.preferredHeight: 96
-                            color: "#e8100e1d"
-                            readonly property color accent: Theme.honeypotColor(event.honeypot)
+                            color: Theme.veil
+                            readonly property color accent: Theme.serviceColor(event.protocol)
                             readonly property bool chosen: backend.selected.identity === event.identity
-                            border.color: chosen ? accent : Qt.rgba(accent.r, accent.g, accent.b, .4)
+                            border.color: chosen ? Theme.magenta : Theme.line
                             border.width: chosen ? 2 : 1
                             RowLayout {
                                 anchors.fill: parent; anchors.margins: 10
@@ -472,10 +470,10 @@ ApplicationWindow {
                                     Layout.fillWidth: true; spacing: 3
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { Layout.fillWidth: true; text: mapCard.event.honeypot; color: Theme.honeypotColor(text); font.pixelSize: 17; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                        Text { Layout.fillWidth: true; text: mapCard.event.honeypot; color: mapCard.accent; font.pixelSize: 17; elide: Text.ElideRight; textFormat: Text.PlainText }
                                         Text { objectName: "mapTimestamp"; text: Theme.time(mapCard.event.timestamp); color: Theme.text; font.family: uiMonoFamily; font.pixelSize: 18 }
                                     }
-                                    Text { Layout.fillWidth: true; text: mapCard.event.sourceIp; color: Theme.text; font.family: uiMonoFamily; font.pixelSize: 16; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                    Text { Layout.fillWidth: true; text: mapCard.event.sourceIp; color: Theme.key; font.family: uiMonoFamily; font.pixelSize: 16; elide: Text.ElideRight; textFormat: Text.PlainText }
                                     Text { Layout.fillWidth: true; text: mapCard.event.reputation; color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight; textFormat: Text.PlainText }
                                 }
                             }
@@ -505,7 +503,7 @@ ApplicationWindow {
                         onClicked: backend.selectTimeframe(modelData)
                     }
                 }
-                Rectangle { objectName: "histogramDivider"; width: 1; height: 32; color: "#655069" }
+                Rectangle { objectName: "histogramDivider"; width: 1; height: 32; color: Theme.petrol }
                 TouchButton { objectName: "histogramControl"; Layout.preferredWidth: 64; Layout.preferredHeight: 52; text: "Back"; onClicked: root.chartExpanded = false }
             }
             Panel {
@@ -514,7 +512,10 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    component MobileDialog: Dialog {
+        background: Rectangle { color: Theme.background; border.color: Theme.petrol; radius: 10 }
+    }
+    MobileDialog {
         id: details
         objectName: "detailsDialog"
         anchors.centerIn: parent; width: root.width - 40; height: root.height - 40
@@ -524,7 +525,7 @@ ApplicationWindow {
             TouchButton { Layout.fillWidth: true; implicitHeight: 52; text: "Back"; onClicked: details.close() }
         }
     }
-    Dialog {
+    MobileDialog {
         id: statusDialog
         anchors.centerIn: parent; width: Math.min(600, root.width - 40)
         modal: true; title: root.statusTitle
@@ -533,7 +534,7 @@ ApplicationWindow {
             TouchButton { Layout.fillWidth: true; text: "Close"; onClicked: statusDialog.close() }
         }
     }
-    Dialog {
+    MobileDialog {
         id: powerDialog
         anchors.centerIn: parent; width: Math.min(root.compact ? 520 : 560, root.width - 48)
         padding: 24
@@ -565,7 +566,7 @@ ApplicationWindow {
                 source: root.compact ? "../images/splash_43.png" : "../images/splash_8.png"
                 fillMode: Image.PreserveAspectFit; smooth: false
             }
-            Text { visible: bootImage.status === Image.Error; text: "Boot logo asset unavailable; see application log."; color: "#ff725f"; font.pixelSize: 14 }
+            Text { visible: bootImage.status === Image.Error; text: "Boot logo asset unavailable; see application log."; color: Theme.error; font.pixelSize: 14 }
             Text { Layout.alignment: Qt.AlignHCenter; text: "T-POT MOBILE / DEV-24.04.2"; color: Theme.text; font.pixelSize: 17 }
             Text { Layout.fillWidth: true; text: (root.state.fixture ? "SYNTHETIC DEVELOPMENT FIXTURE\n" : "") + root.dataStatus(); color: Theme.muted; font.pixelSize: 14; wrapMode: Text.Wrap; textFormat: Text.PlainText; horizontalAlignment: Text.AlignHCenter }
             TouchButton { Layout.alignment: Qt.AlignHCenter; text: "Open UI"; onClicked: root.startupVisible = false }
