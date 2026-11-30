@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "Theme.js" as Theme
 
@@ -67,7 +68,7 @@ ApplicationWindow {
         interval: 20000; repeat: true
         running: root.presentation && !root.presentationPaused && !root.startupVisible && !root.chartExpanded
                  && !details.opened && !statusDialog.opened && !powerDialog.opened
-        onTriggered: root.navigate((root.page + 1) % 5)
+        onTriggered: root.navigate(root.page >= 3 ? 0 : root.page + 1)
     }
     Timer { interval: 1000; repeat: true; running: true; onTriggered: root.updateClock() }
     Component.onCompleted: updateClock()
@@ -282,7 +283,9 @@ ApplicationWindow {
             }
             Panel {
                 id: servicesPanel
+                readonly property real nameWidth: Math.ceil(Math.max(0, ...root.state.services.map(entry => portNameMetrics.advanceWidth(entry.name))))
                 readonly property real valueWidth: Math.max(40, ...root.state.services.map(entry => portNumberMetrics.advanceWidth(Theme.count(entry.count, root.compact))))
+                FontMetrics { id: portNameMetrics; font.family: uiFontFamily; font.pixelSize: root.compact ? 13 : 16 }
                 FontMetrics { id: portNumberMetrics; font.family: uiMonoFamily; font.pixelSize: root.compact ? 14 : 16 }
                 Layout.fillWidth: true; Layout.preferredHeight: root.compact ? 112 : 160
                 ColumnLayout {
@@ -298,9 +301,9 @@ ApplicationWindow {
                                 required property int index
                                 Layout.fillWidth: true; Layout.preferredWidth: root.width / 2 - 60
                                 Text {
-                                    text: modelData.name; color: Theme.text; font.pixelSize: root.compact ? 13 : 16
-                                    Layout.minimumWidth: root.compact ? 92 : 110
-                                    Layout.maximumWidth: root.compact ? 92 : 110
+                                    text: modelData.name; color: Theme.text; font: portNameMetrics.font
+                                    Layout.minimumWidth: servicesPanel.nameWidth
+                                    Layout.maximumWidth: servicesPanel.nameWidth
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                 }
@@ -336,14 +339,75 @@ ApplicationWindow {
                     TouchButton { visible: root.presentation && root.presentationPaused; text: "Resume"; onClicked: root.presentationPaused = false }
                     TouchButton { text: root.animationsEnabled ? "Effects on" : "Effects off"; highlighted: root.animationsEnabled; onClicked: root.animationsEnabled = !root.animationsEnabled }
                 }
+                RowLayout {
+                    TouchButton { text: "Reboot"; onClicked: { root.powerAction = "reboot"; powerDialog.open() } }
+                    TouchButton { text: "Power off"; highlighted: true; onClicked: { root.powerAction = "poweroff"; powerDialog.open() } }
+                    TouchButton { text: "Boot preview"; visible: root.state.fixture; onClicked: root.startupVisible = true }
+                }
                 Text { text: "CPU " + root.number(root.telemetry.cpu, 1) + "% / RAM " + root.number(root.telemetry.ramUsed, 0) + " / " + root.number(root.telemetry.ramTotal, 0) + " MiB / " + root.number(root.telemetry.temperature, 1) + " °C"; color: Theme.text; font.pixelSize: 16 }
                 Text { text: "Battery estimate " + root.number(root.telemetry.battery.percentage, 0) + "% / " + root.number(root.telemetry.battery.watts, 2) + " W / " + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "Unknown"); color: Theme.text; font.pixelSize: 16 }
                 Chart { Layout.fillWidth: true; Layout.preferredHeight: 65; values: root.telemetry.history; revision: root.state.systemRevision; accent: "#78cddd" }
                 Text { text: "Valid power readings / trailing 10 minutes"; color: Theme.muted; font.pixelSize: 13 }
                 RowLayout {
                     Text { text: "Brightness"; color: Theme.text }
-                    Slider { id: brightness; Layout.fillWidth: true; from: 5; to: 100; stepSize: 1; value: typeof root.telemetry.brightness === "number" ? root.telemetry.brightness : 60; onPressedChanged: if (!pressed) backend.brightness(Math.round(value)) }
-                    Text { text: typeof root.telemetry.brightness === "number" ? root.telemetry.brightness + "%" : "n/a"; color: Theme.text }
+                    Basic.Slider {
+                        id: brightness
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: 40
+                        LayoutMirroring.enabled: false
+                        from: 5; to: 100; stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        readonly property var measured: root.telemetry.brightness
+                        property int pending: -1
+                        property bool edited: false
+                        function sync() {
+                            if (!pressed && pending < 0)
+                                value = typeof measured === "number" ? measured : from
+                        }
+                        function submit() {
+                            edited = false
+                            pending = Math.round(value)
+                            backend.brightness(pending)
+                        }
+                        Component.onCompleted: sync()
+                        onMeasuredChanged: sync()
+                        onMoved: {
+                            if (pressed) edited = true
+                            else submit()
+                        }
+                        onPressedChanged: {
+                            if (!pressed && edited) submit()
+                            else if (!pressed) sync()
+                        }
+                        Connections {
+                            target: backend
+                            function onBrightnessSettled(request) {
+                                if (brightness.pending === request) {
+                                    brightness.pending = -1
+                                    brightness.sync()
+                                }
+                            }
+                        }
+                        background: Rectangle {
+                            x: brightness.leftPadding + brightness.handle.width / 2
+                            y: brightness.topPadding + (brightness.availableHeight - height) / 2
+                            width: brightness.availableWidth - brightness.handle.width
+                            height: 6; radius: 3; color: Theme.line
+                            Rectangle {
+                                x: 0; width: parent.width * brightness.position
+                                height: parent.height; radius: parent.radius; color: Theme.magenta
+                            }
+                        }
+                    }
+                    Text {
+                        id: brightnessLabel
+                        Layout.minimumWidth: implicitPercentWidth.advanceWidth
+                        TextMetrics { id: implicitPercentWidth; font: brightnessLabel.font; text: "100%" }
+                        horizontalAlignment: Text.AlignRight
+                        text: brightness.pressed || brightness.pending >= 0 ? Math.round(brightness.value) + "%"
+                            : typeof brightness.measured === "number" ? brightness.measured + "%" : "n/a"
+                        color: Theme.text
+                    }
                 }
                 Text { text: "Battery cap: 60%. Manual override lasts until the next power-source change."; color: Theme.muted; font.pixelSize: 13 }
                 Text { text: "Public IP " + (root.telemetry.externalIp || "n/a") + " / Local IP " + (root.telemetry.localIp || "n/a") + " / Wi-Fi " + root.number(root.telemetry.signal, 0) + "%"; color: Theme.text; font.pixelSize: 16; textFormat: Text.PlainText }
@@ -356,11 +420,6 @@ ApplicationWindow {
                         Text { text: modelData.state; color: modelData.state === "running" ? "#78cddd" : "#ffbe77"; textFormat: Text.PlainText }
                         Text { Layout.fillWidth: true; text: modelData.status; color: Theme.muted; elide: Text.ElideRight; textFormat: Text.PlainText }
                     }
-                }
-                RowLayout {
-                    TouchButton { text: "Boot preview"; visible: root.state.fixture; onClicked: root.startupVisible = true }
-                    TouchButton { text: "Reboot"; onClicked: { root.powerAction = "reboot"; powerDialog.open() } }
-                    TouchButton { text: "Power off"; highlighted: true; onClicked: { root.powerAction = "poweroff"; powerDialog.open() } }
                 }
             }
         }

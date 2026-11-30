@@ -23,15 +23,22 @@ def backlight(root: Path = Path("/sys/class/backlight")) -> Path:
     return candidates[0]
 
 
-def brightness(percentage: int, root: Path = Path("/sys/class/backlight")) -> dict[str, int]:
-    if not 5 <= percentage <= 100:
+def brightness(percentage: int | None, root: Path = Path("/sys/class/backlight")) -> dict[str, int]:
+    if percentage is not None and not 5 <= percentage <= 100:
         raise ValueError("Brightness must be between 5 and 100 percent")
     device = backlight(root)
     maximum = int((device / "max_brightness").read_text())
     if maximum <= 0:
         raise ValueError("Backlight has an invalid maximum")
-    value = max(1, round(maximum * percentage / 100))
-    (device / "brightness").write_text(str(value))
+    if percentage is not None:
+        value = max(1, round(maximum * percentage / 100))
+        (device / "brightness").write_text(str(value))
+    try:
+        value = int((device / "actual_brightness").read_text())
+    except FileNotFoundError:
+        value = int((device / "brightness").read_text())
+    if not 0 <= value <= maximum:
+        raise ValueError("Backlight value outside its reported range")
     return {"brightness": round(value / maximum * 100)}
 
 
@@ -61,10 +68,11 @@ def main() -> int:
     parser.add_argument("action", choices=["brightness", "status", "reboot", "poweroff"])
     parser.add_argument("percentage", type=int, nargs="?")
     args = parser.parse_args()
-    if os.geteuid() != 0:
+    read_only = args.action == "brightness" and args.percentage is None
+    if not read_only and os.geteuid() != 0:
         parser.error("This helper must be invoked through its installed sudo policy")
-    if (args.action == "brightness") != (args.percentage is not None):
-        parser.error("Only brightness accepts a percentage, and requires it")
+    if args.action != "brightness" and args.percentage is not None:
+        parser.error("Only brightness accepts a percentage")
     try:
         if args.action == "brightness":
             result = brightness(args.percentage)

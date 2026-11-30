@@ -158,12 +158,13 @@ class DataWorker(Worker):
                 frame = self.timeframe
             hits = []
             if self.fixture not in ("empty", "offline"):
-                for number in range(250 if self.fixture == "burst" else 6):
+                for rank in range(250 if self.fixture == "burst" else 6):
+                    number = rank + tick - 1
                     partial = self.fixture == "partial"
                     hits.append(normalize({
                         "_index": "fixture", "_id": f"{tick}-{number}",
                         "_source": {
-                            "@timestamp": (datetime.now(timezone.utc) - timedelta(milliseconds=number * 10)).isoformat(),
+                            "@timestamp": (datetime.now(timezone.utc) - timedelta(milliseconds=rank * 10)).isoformat(),
                             "type": ("Cowrie", "Dionaea", "Tanner", "Cowrie", "Honeytrap", "Tanner")[number % 6],
                             "src_ip": "2001:db8::123" if partial else f"192.0.2.{number % 254 + 1}",
                             "dest_port": (22, 445, 80, 2222, 445, 443)[number % 6],
@@ -233,6 +234,7 @@ class SystemWorker(Worker):
 
     def run(self) -> None:
         sampler = None if self.fixture else SystemSampler()
+        fixture_brightness = 60
         next_sample = next_network = 0.0
         pending: dict[str, Any] = {}
         try:
@@ -242,10 +244,12 @@ class SystemWorker(Worker):
                 if action:
                     try:
                         name, value = action
+                        if name == "brightness":
+                            pending["brightnessRequest"] = value
                         if self.fixture:
                             pending["actionMessage"] = f"Fixture: {name} simulated; no hardware action."
                             if name == "brightness":
-                                pending["brightness"] = value
+                                fixture_brightness = pending["brightness"] = value
                         elif sampler is not None:
                             result = sampler.manual_brightness(value) if name == "brightness" and value is not None else control(name)
                             pending.update(result)
@@ -274,7 +278,7 @@ class SystemWorker(Worker):
                                         "percentage": 6 if self.fixture == "low-battery" else 71,
                                         "charging": self.fixture == "charging"},
                             "history": [5.5 + math.sin(index / 6) for index in range(120)],
-                            "error": "", "brightness": pending.get("brightness", 60),
+                            "error": "", "brightness": fixture_brightness,
                         })
                     next_sample = time.monotonic() + 5
                 if now >= next_network:
@@ -298,9 +302,13 @@ class SystemWorker(Worker):
 
 
 class Backend(QObject):
+    brightnessSettled = pyqtSignal(int)
     stateChanged = pyqtSignal()
     selectedChanged = pyqtSignal()
+    liveResumed = pyqtSignal()
     pings = pyqtSignal(list)
+
+    ALARM_DWELL_MS = 1200
 
     def __init__(self, fixture: str | None = None) -> None:
         super().__init__()
@@ -317,6 +325,11 @@ class Backend(QObject):
             "eventsRevision": 0,
         }
         self._selected: dict[str, Any] = {}
+        self.pending_events: list[dict[str, Any]] | None = None
+        self.alarm_timer = QTimer(self)
+        self.alarm_timer.setSingleShot(True)
+        self.alarm_timer.setInterval(self.ALARM_DWELL_MS)
+        self.alarm_timer.timeout.connect(self.advance_alarm)
         self.last_events = self.last_stats = 0.0
         self.data_worker = DataWorker(fixture)
         self.system_worker = SystemWorker(fixture)
@@ -344,21 +357,39 @@ class Backend(QObject):
 
     def close(self) -> None:
         self.timer.stop()
+        self.alarm_timer.stop()
         for worker in (self.data_worker, self.system_worker):
             worker.stop.set()
         for worker in (self.data_worker, self.system_worker):
             worker.wait()
 
+    def advance_alarm(self) -> None:
+        if self.pending_events is None:
+            return
+        self.model.update(self.pending_events)
+        self.pending_events = None
+        self._state["recentEvents"] = self.model.rows[:3]
+        self._state["eventsRevision"] += 1
+        if self._state["following"]:
+            head = self.model.rows[0] if self.model.rows else {}
+            if head != self._selected:
+                self._selected = dict(head)
+                self.selectedChanged.emit()
+                if head:
+                    self.alarm_timer.start()
+        self.stateChanged.emit()
+
     @pyqtSlot(dict)
     def receive_data(self, data: dict[str, Any]) -> None:
         try:
             if "events" in data:
-                self.model.update(data["events"])
-                self._state["recentEvents"] = [dict(event) for event in self.model.rows[:3]]
-                self._state["eventsRevision"] += 1
-                if self._state["following"] and self.model.rows:
-                    self._selected = dict(self.model.rows[0])
-                    self.selectedChanged.emit()
+                # Snapshots contain the whole rolling feed; only the latest needs to wait.
+                self.pending_events = data["events"]
+                # Don't keep displaying expired events after the source window changes.
+                if not self.alarm_timer.isActive() or not any(
+                    event["identity"] == self._selected.get("identity") for event in self.pending_events
+                ):
+                    self.advance_alarm()
             if data.get("eventsOk"):
                 self.last_events = time.monotonic()
                 self._state["eventsError"] = ""
@@ -389,6 +420,8 @@ class Backend(QObject):
             if "actionMessage" in data:
                 self._state["actionMessage"] = data["actionMessage"]
             self.stateChanged.emit()
+            if "brightnessRequest" in data:
+                self.brightnessSettled.emit(data["brightnessRequest"])
         finally:
             self.system_worker.delivered.set()
 
@@ -413,6 +446,8 @@ class Backend(QObject):
     @pyqtSlot(str)
     def selectEvent(self, identity: str) -> None:
         selected = next((event for event in self.model.rows if event["identity"] == identity), None)
+        if selected is None and self.pending_events:
+            selected = next((event for event in self.pending_events if event["identity"] == identity), None)
         if selected is None:
             logging.warning("Selected event is no longer in the live buffer: %s", identity)
             self._state["actionMessage"] = "Event is no longer in the live buffer"
@@ -420,16 +455,19 @@ class Backend(QObject):
 
             return
         self._selected = dict(selected)
+        self.alarm_timer.stop()
         self._state["following"] = False
+        self.advance_alarm()
         self.selectedChanged.emit()
         self.stateChanged.emit()
 
     @pyqtSlot()
     def followLive(self) -> None:
         self._state["following"] = True
-        if self.model.rows:
-            self._selected = dict(self.model.rows[0])
-            self.selectedChanged.emit()
+        if self.pending_events is None:
+            self.pending_events = list(self.model.rows)
+        self.advance_alarm()
+        self.liveResumed.emit()
         self.stateChanged.emit()
 
     @pyqtSlot(str)
@@ -455,4 +493,5 @@ class Backend(QObject):
         except ValueError as error:
             logging.error("%s", error)
             self._state["actionMessage"] = str(error)
+            self.brightnessSettled.emit(percentage)
             self.stateChanged.emit()

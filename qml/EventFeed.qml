@@ -12,9 +12,33 @@ GridView {
     cellHeight: expanded ? compact ? 96 : 158 : 99
     clip: true
     model: backend.events
+    // Holding an alarm and browsing the stream are independent gestures.
+    property bool browsing: false
+    onMovementStarted: browsing = true
+    onMovementEnded: browsing = !atYBeginning
+    function showHead() {
+        if (!browsing && !moving) {
+            forceLayout()
+            positionViewAtBeginning()
+        }
+    }
+    Connections {
+        target: feed.model
+        function onRowsInserted() { Qt.callLater(feed.showHead) }
+        function onRowsMoved() { Qt.callLater(feed.showHead) }
+    }
+    Connections {
+        target: backend
+        function onLiveResumed() {
+            feed.cancelFlick()
+            feed.browsing = false
+            Qt.callLater(feed.showHead)
+        }
+    }
     delegate: Rectangle {
         id: row
         objectName: "eventCard"
+        required property int index
         required property string identity
         required property string timestamp
         required property string honeypot
@@ -28,8 +52,8 @@ GridView {
         height: feed.cellHeight - 8
         radius: 8
         readonly property color accent: Theme.honeypotColor(honeypot)
-        readonly property bool chosen: backend.selected.identity === identity
-        color: backend.selected.identity === identity ? "#241825" : "#191621"
+        readonly property bool chosen: backend.state.following ? index === 0 : backend.selected.identity === identity
+        color: chosen ? "#241825" : "#191621"
         border.color: chosen ? accent : Qt.rgba(accent.r, accent.g, accent.b, .4)
         border.width: chosen ? 2 : 1
         Image {

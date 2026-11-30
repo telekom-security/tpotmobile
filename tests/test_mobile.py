@@ -379,6 +379,29 @@ class QtTests(unittest.TestCase):
         QTest.qWait(70)
         return backend, engine, window
 
+    def test_presentation_skips_system_and_starts_at_overview(self):
+        _, _, window = self.load_design()
+        timer = window.findChild(QObject, "presentationTimer")
+        window.setProperty("page", 4)
+        for expected in [0, 1, 2, 3, 0]:
+            timer.triggered.emit()
+            self.assertEqual(window.property("page"), expected)
+
+    def test_system_actions_fit_above_fold(self):
+        for width, height in ((800, 480), (1280, 800)):
+            _, _, window = self.load_design(width, height)
+            window.setProperty("page", 4)
+            for enabled in (False, True):
+                window.setProperty("presentation", enabled)
+                QTest.qWait(30)
+                controls = {item.property("text"): item for item in visual_items(window, "touchControl")}
+                demo = controls["Disable demo" if enabled else "Enable demo"]
+                label = next(child for child in demo.childItems() if child.property("text") == demo.property("text"))
+                self.assertGreaterEqual(demo.width(), label.implicitWidth() + 16)
+                for name in ("Reboot", "Power off"):
+                    button = controls[name]
+                    self.assertLess(button.mapToScene(QPointF(0, button.height())).y(), height)
+
     def test_live_follow_and_held_selection(self):
         backend = Backend("normal")
         first = normalize(hit(1)).variant()

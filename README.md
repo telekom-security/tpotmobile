@@ -155,6 +155,7 @@ The frontend implements the approved Qt 6 Quick/QML design: a dark honeycomb/SOC
 ###  6.2. <a name='StatsMode'></a>Stats Mode
 - Tap a timeframe card to select Last 1m, 15m, 1h or 24h. Cached information stays visible while the selected chart refreshes asynchronously.
 - The 8-inch Overview has a full-height Alarm Intelligence panel on the left and three complete Attack Stream cards above Activity on the right. The compact view prioritizes country, IP, service, reputation and credentials with a one-line command preview; tap it for larger, complete details.
+- In **Live**, the highlighted first stream card and Alarm Intelligence advance together. Each alarm stays readable for 1.2 seconds; during that interval the latest feed snapshot waits, so neither panel runs ahead. Selecting a card holds its details without stopping the stream. **Live** returns both panels to the newest event.
 - Service includes the destination port; coordinates use degrees and compass directions. The Overview timestamp is local and compact, and AS organization text wraps between words.
 - Tap Activity to open a fullscreen histogram with count/time grid. Its four timeframe buttons and **Back** are all 64x52px, with a vertical divider before Back. A warning mark indicates unavailable/refreshing statistics; cached chart timestamps stay associated with the displayed data.
 - All four counts, the selected histogram, top country names/codes, honeypots and target services use one aggregation request about every 5 seconds. Donut legends include country flags; the same count formatter is used throughout: English thousands separators on 8 inches, K/M notation on 4.3 inches.
@@ -174,9 +175,10 @@ The frontend implements the approved Qt 6 Quick/QML design: a dark honeycomb/SOC
 ####  6.4.1. <a name='Cancel'></a>Cancel
 - **Back** dismisses alarm details/histogram; **Close** dismisses status popovers; **Cancel** dismisses a power confirmation.
 ####  6.4.2. <a name='MapStats'></a>Presentation and system status
-- **System / Enable demo** enables presentation mode, off by default. It rotates the five **live** views every 20 seconds. Touch pauses rotation; **System / Resume** continues it and **Disable demo** turns it off. Open details, popovers and fullscreen histograms pause rotation. No synthetic attacks are introduced.
+- **System / Enable demo** enables presentation mode, off by default. It rotates through **Overview → Map → Events → Tops** every 20 seconds using live data. **System** remains available by touch but never appears in the rotation. Touch pauses rotation; **System / Resume** continues it and **Disable demo** turns it off. Open details, popovers and fullscreen histograms pause rotation. Reboot and Power off are near the top of System, before container status, and still require confirmation.
 - **System** shows CPU, RAM, temperature, Mobile container state, network information, UPS readings and a bounded 10-minute power history. System/UPS sampling is about every 5 seconds; network/container status about every 30 seconds.
 - Valid discharge measurements cap brightness at 60%, respecting lower manual choices. A manual change overrides the cap until the next observed power-source transition. Unknown charging state does not change brightness. The display and honeypots stay on; screen blanking is disabled.
+- The brightness percentage comes from the DSI backlight, independently of UPS telemetry. While dragging, the slider previews the selected percentage; releasing it requests that setting once. In fixture mode the same control changes only the simulated value.
 - Battery percentage is a voltage-based **estimate**, not a calibrated fuel gauge. Three consecutive valid discharge readings below 10% request shutdown. Missing or invalid readings never trigger power-off.
 ####  6.4.3. <a name='Reboot'></a>Reboot
 - **System / Reboot** requires confirmation and stops honeypot operation while rebooting.

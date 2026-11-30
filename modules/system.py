@@ -99,7 +99,6 @@ class SystemSampler:
         self.previous_cpu: tuple[int, int] | None = None
         self.history: deque[tuple[float, float]] = deque(maxlen=120)
         self.policy = PowerPolicy()
-        self.last_brightness: int | None = None
         self.last_target: int | None = None
 
     def sample(self) -> dict[str, Any]:
@@ -137,13 +136,16 @@ class SystemSampler:
         brightness, shutdown = self.policy.update(battery)
         if brightness is not None and brightness != self.last_target:
             try:
-                result = control("brightness", brightness)
-                self.last_brightness = result["brightness"]
+                control("brightness", brightness)
                 self.last_target = brightness
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 logging.warning("Brightness control failed: %s", error)
                 errors.append(f"Brightness: {error}")
-        data["brightness"] = self.last_brightness
+        try:
+            data["brightness"] = json.loads(command([HELPER, "brightness"]))["brightness"]
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            data["brightness"] = None
+            errors.append(f"Brightness readback: {error}")
         data["shutdown"] = shutdown
         data["error"] = "; ".join(errors)
         return data
@@ -153,7 +155,6 @@ class SystemSampler:
             raise ValueError("Brightness must be between 5 and 100 percent")
         result = control("brightness", percentage)
         self.policy.set_manual(percentage)
-        self.last_brightness = result["brightness"]
         self.last_target = percentage
         return result
 
