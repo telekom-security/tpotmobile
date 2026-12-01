@@ -232,9 +232,10 @@ class DataWorker(Worker):
 
 
 class SystemWorker(Worker):
-    def __init__(self, fixture: str | None) -> None:
+    def __init__(self, fixture: str | None, *, ups_enabled: bool = True) -> None:
         super().__init__()
         self.fixture = fixture
+        self.ups_enabled = ups_enabled
         self.actions: list[tuple[str, int | None]] = []
         self.lock = threading.Lock()
 
@@ -247,7 +248,7 @@ class SystemWorker(Worker):
             self.actions.append((action, value))
 
     def run(self) -> None:
-        sampler = None if self.fixture else SystemSampler()
+        sampler = None if self.fixture else SystemSampler(ups_enabled=self.ups_enabled)
         fixture_brightness = 60
         next_sample = next_network = 0.0
         pending: dict[str, Any] = {}
@@ -290,8 +291,8 @@ class SystemWorker(Worker):
                             "battery": {"voltage": 6.15 if self.fixture == "low-battery" else 7.7,
                                         "current": -0.8, "watts": 6.2,
                                         "percentage": 6 if self.fixture == "low-battery" else 71,
-                                        "charging": self.fixture == "charging"},
-                            "history": [5.5 + math.sin(index / 6) for index in range(120)],
+                                        "charging": self.fixture == "charging"} if self.ups_enabled else {},
+                            "history": [5.5 + math.sin(index / 6) for index in range(120)] if self.ups_enabled else [],
                             "error": "", "brightness": fixture_brightness,
                         })
                     next_sample = time.monotonic() + 5
@@ -324,11 +325,12 @@ class Backend(QObject):
 
     ALARM_DWELL_MS = 1200
 
-    def __init__(self, fixture: str | None = None) -> None:
+    def __init__(self, fixture: str | None = None, *, ups_enabled: bool = True) -> None:
         super().__init__()
         self.model = EventModel(self)
         self._state: dict[str, Any] = {
             "fixture": bool(fixture), "fixtureScenario": fixture or "", "timeframe": "1h",
+            "upsEnabled": ups_enabled,
             "counts": {}, "timeline": [], "timelineTimes": [], "countries": [], "honeypots": [], "services": [],
             "eventsError": "Waiting for Elasticsearch", "statsError": "Waiting for statistics",
             "system": {"battery": {}, "history": [], "containers": []},
@@ -346,7 +348,7 @@ class Backend(QObject):
         self.alarm_timer.timeout.connect(self.advance_alarm)
         self.last_events = self.last_stats = 0.0
         self.data_worker = DataWorker(fixture)
-        self.system_worker = SystemWorker(fixture)
+        self.system_worker = SystemWorker(fixture, ups_enabled=ups_enabled)
         self.data_worker.snapshot.connect(self.receive_data)
         self.system_worker.snapshot.connect(self.receive_system)
         self.timer = QTimer(self)

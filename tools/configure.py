@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Idempotent boot and environment edits with an original-file backup."""
+"""Idempotent boot, environment and hardware edits with an original-file backup."""
 
 import argparse
+import configparser
+from io import StringIO
 from pathlib import Path
 import shutil
 
@@ -64,19 +66,36 @@ def environment(path: Path) -> None:
     save(path, "\n".join(lines) + "\n")
 
 
+def hardware_config(path: Path, ups_hat: bool) -> None:
+    settings = configparser.ConfigParser()
+    with path.open() as stream:
+        settings.read_file(stream)
+    if not settings.has_section("hardware"):
+        settings.add_section("hardware")
+    settings["hardware"]["ups_hat"] = "true" if ups_hat else "false"
+    with StringIO() as content:
+        settings.write(content)
+        save(path, content.getvalue())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["boot", "env"])
+    parser.add_argument("mode", choices=["boot", "env", "hardware"])
     parser.add_argument("path", type=Path)
     parser.add_argument("--display", choices=["43", "8"])
+    parser.add_argument("--ups-hat", choices=["yes", "no"])
     parser.add_argument("--overlays", type=Path, default=Path("/boot/firmware/overlays"))
     args = parser.parse_args()
     if args.mode == "boot" and not args.display:
         parser.error("boot requires --display")
+    if args.mode == "hardware" and args.ups_hat is None:
+        parser.error("hardware requires --ups-hat")
     if args.mode == "boot":
         boot_config(args.path, args.display, args.overlays)
-    else:
+    elif args.mode == "env":
         environment(args.path)
+    else:
+        hardware_config(args.path, args.ups_hat == "yes")
 
 
 if __name__ == "__main__":

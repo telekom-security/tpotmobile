@@ -1,6 +1,7 @@
 """Linux telemetry and conservative battery policies; no GUI dependencies."""
 
 from collections import deque
+import configparser
 from dataclasses import dataclass
 import ipaddress
 import json
@@ -15,6 +16,15 @@ import dns.resolver
 from dns.exception import DNSException
 
 HELPER = "/usr/local/libexec/tpotmobile-control"
+UPS_RETRY_INITIAL_SECONDS = 5
+UPS_RETRY_MAX_SECONDS = 60
+
+
+def read_ups_enabled(config: Path = Path("/etc/tpotmobile.ini")) -> bool:
+    settings = configparser.ConfigParser()
+    with config.open() as stream:
+        settings.read_file(stream)
+    return settings.getboolean("hardware", "ups_hat", fallback=True)
 
 
 def command(arguments: list[str], timeout: float = 3) -> str:
@@ -94,8 +104,12 @@ class PowerPolicy:
 
 
 class SystemSampler:
-    def __init__(self) -> None:
+    def __init__(self, *, ups_enabled: bool = True) -> None:
+        self.ups_enabled = ups_enabled
         self.device: Any = None
+        self.ups_retry_at = 0.0
+        self.ups_retry_delay = UPS_RETRY_INITIAL_SECONDS
+        self.ups_error: str | None = None
         self.previous_cpu: tuple[int, int] | None = None
         self.history: deque[tuple[float, float]] = deque(maxlen=120)
         self.policy = PowerPolicy()
@@ -103,7 +117,8 @@ class SystemSampler:
 
     def sample(self) -> dict[str, Any]:
         errors = []
-        cutoff = time.monotonic() - 600
+        sampled_at = time.monotonic()
+        cutoff = sampled_at - 600
         while self.history and self.history[0][0] < cutoff:
             self.history.popleft()
         data: dict[str, Any] = {"battery": {}, "history": [watts for _, watts in self.history]}
@@ -122,18 +137,28 @@ class SystemSampler:
             logging.warning("System telemetry unavailable: %s", error)
             errors.append(f"System telemetry: {error}")
         battery = None
-        try:
-            if self.device is None:
-                from modules.ina219_module import INA219
-                self.device = INA219(addr=0x42)
-            battery = Battery.read(self.device)
-            self.history.append((time.monotonic(), battery.watts))
-            data["battery"] = battery.variant()
-            data["history"] = [watts for _, watts in self.history]
-        except (OSError, ValueError) as error:
-            logging.warning("UPS telemetry unavailable: %s", error)
-            errors.append(f"UPS: {error}")
-        brightness, shutdown = self.policy.update(battery)
+        if self.ups_enabled and sampled_at >= self.ups_retry_at:
+            try:
+                if self.device is None:
+                    from modules.ina219_module import INA219
+                    self.device = INA219(addr=0x42)
+                battery = Battery.read(self.device)
+            except (OSError, ValueError) as error:
+                if self.ups_error is None:
+                    logging.warning("UPS telemetry unavailable: %s", error)
+                self.ups_error = str(error)
+                self.ups_retry_at = sampled_at + self.ups_retry_delay
+                self.ups_retry_delay = min(self.ups_retry_delay * 2, UPS_RETRY_MAX_SECONDS)
+            else:
+                self.ups_error = None
+                self.ups_retry_at = 0.0
+                self.ups_retry_delay = UPS_RETRY_INITIAL_SECONDS
+                self.history.append((sampled_at, battery.watts))
+                data["battery"] = battery.variant()
+                data["history"] = [watts for _, watts in self.history]
+        if self.ups_error is not None:
+            errors.append(f"UPS: {self.ups_error}")
+        brightness, shutdown = self.policy.update(battery) if self.ups_enabled else (None, False)
         if brightness is not None and brightness != self.last_target:
             try:
                 control("brightness", brightness)

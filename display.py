@@ -2,6 +2,7 @@
 """T-Pot Mobile Qt Quick entry point. Qt is supplied by Raspberry Pi OS."""
 
 import argparse
+import configparser
 import logging
 from pathlib import Path
 import signal
@@ -13,6 +14,7 @@ from PyQt6.QtQml import QQmlApplicationEngine
 from PyQt6.QtQuick import QQuickWindow
 
 from modules.backend import Backend
+from modules.system import read_ups_enabled
 
 
 def main() -> int:
@@ -31,6 +33,11 @@ def main() -> int:
     if args.quit_after is not None and args.quit_after <= 0:
         parser.error("--quit-after must be positive")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        ups_enabled = True if args.fixture else read_ups_enabled()
+    except (OSError, ValueError, configparser.Error) as error:
+        logging.error("Unable to read hardware configuration in /etc/tpotmobile.ini: %s", error)
+        return 1
     application = QGuiApplication([sys.argv[0]])
     application.setApplicationName("T-Pot Mobile")
     application.setOrganizationName("Telekom Security")
@@ -43,7 +50,7 @@ def main() -> int:
     ui_font = "Atkinson Hyperlegible Next"
     application.setFont(QFont(ui_font))
     mono_font = next((family for family in ("DejaVu Sans Mono", "Menlo", "Liberation Mono") if family in families), ui_font)
-    backend = Backend(args.scenario if args.fixture else None)
+    backend = Backend(args.scenario if args.fixture else None, ups_enabled=ups_enabled)
     engine = QQmlApplicationEngine()
     width, height = map(int, args.size.split("x"))
     context = engine.rootContext()

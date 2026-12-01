@@ -139,8 +139,6 @@ ApplicationWindow {
                 kind: root.state.following ? "pause" : "resume"
                 followLabel: root.state.following ? "LIVE" : root.state.streamPaused ? "PAUSED" : "HELD"
                 accent: root.state.following ? Theme.magenta : Theme.warn
-                enabled: !root.state.following || !!backend.selected.identity
-                opacity: enabled ? 1 : .4
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: root.toggleAlarmFollow()
             }
@@ -150,9 +148,16 @@ ApplicationWindow {
                 onClicked: root.showStatus("WI-FI / NETWORK", "Signal quality: " + root.number(root.telemetry.signal, 0) + "%\nPublic IP: " + (root.telemetry.externalIp || "n/a") + "\nLocal IP: " + (root.telemetry.localIp || "n/a") + "\n" + (root.telemetry.networkError || ""))
             }
             StatusIcon {
-                kind: "battery"; value: root.telemetry.battery.percentage; charging: root.telemetry.battery.charging === true
+                kind: root.state.upsEnabled ? "battery" : "power"
+                value: root.state.upsEnabled ? root.telemetry.battery.percentage : null
+                charging: root.state.upsEnabled && root.telemetry.battery.charging === true
                 Layout.alignment: Qt.AlignVCenter
-                onClicked: root.showStatus("BATTERY / UPS", "Estimated charge: " + root.number(root.telemetry.battery.percentage, 0) + "%\n" + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "State unknown") + "\n" + root.number(root.telemetry.battery.watts, 2) + " W / " + root.number(root.telemetry.battery.voltage, 2) + " V\nVoltage-based estimate, not a calibrated fuel gauge.\n" + (root.telemetry.error || ""))
+                onClicked: {
+                    if (root.state.upsEnabled)
+                        root.showStatus("BATTERY / UPS", "Estimated charge: " + root.number(root.telemetry.battery.percentage, 0) + "%\n" + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "State unknown") + "\n" + root.number(root.telemetry.battery.watts, 2) + " W / " + root.number(root.telemetry.battery.voltage, 2) + " V\nVoltage-based estimate, not a calibrated fuel gauge.\n" + (root.telemetry.error || ""))
+                    else
+                        root.showStatus("EXTERNAL POWER", "UPS HAT not configured. Battery monitoring and battery-based automation are disabled.")
+                }
             }
             Text { text: root.clockText; color: Theme.text; font.family: uiMonoFamily; font.pixelSize: root.compact ? 21 : 24 }
         }
@@ -356,9 +361,9 @@ ApplicationWindow {
                     TouchButton { text: "Boot preview"; visible: root.state.fixture; onClicked: root.startupVisible = true }
                 }
                 Text { text: "CPU " + root.number(root.telemetry.cpu, 1) + "% / RAM " + root.number(root.telemetry.ramUsed, 0) + " / " + root.number(root.telemetry.ramTotal, 0) + " MiB / " + root.number(root.telemetry.temperature, 1) + " °C"; color: Theme.text; font.pixelSize: 16 }
-                Text { text: "Battery estimate " + root.number(root.telemetry.battery.percentage, 0) + "% / " + root.number(root.telemetry.battery.watts, 2) + " W / " + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "Unknown"); color: Theme.text; font.pixelSize: 16 }
-                Chart { Layout.fillWidth: true; Layout.preferredHeight: 65; values: root.telemetry.history; revision: root.state.systemRevision; accent: Theme.key }
-                Text { text: "Valid power readings / trailing 10 minutes"; color: Theme.muted; font.pixelSize: 13 }
+                Text { text: root.state.upsEnabled ? "Battery estimate " + root.number(root.telemetry.battery.percentage, 0) + "% / " + root.number(root.telemetry.battery.watts, 2) + " W / " + (root.telemetry.battery.charging === true ? "Charging" : root.telemetry.battery.charging === false ? "Discharging" : "Unknown") : "External power / UPS disabled"; color: Theme.text; font.pixelSize: 16 }
+                Chart { visible: root.state.upsEnabled; Layout.fillWidth: true; Layout.preferredHeight: 65; values: root.telemetry.history; revision: root.state.systemRevision; accent: Theme.key }
+                Text { visible: root.state.upsEnabled; text: "Valid power readings / trailing 10 minutes"; color: Theme.muted; font.pixelSize: 13 }
                 RowLayout {
                     Text { text: "Brightness"; color: Theme.text }
                     Basic.Slider {
@@ -420,7 +425,7 @@ ApplicationWindow {
                         color: Theme.text
                     }
                 }
-                Text { text: "Battery cap: 60%. Manual override lasts until the next power-source change."; color: Theme.muted; font.pixelSize: 13 }
+                Text { visible: root.state.upsEnabled; text: "Battery cap: 60%. Manual override lasts until the next power-source change."; color: Theme.muted; font.pixelSize: 13 }
                 Text { text: "Public IP " + (root.telemetry.externalIp || "n/a") + " / Local IP " + (root.telemetry.localIp || "n/a") + " / Wi-Fi " + root.number(root.telemetry.signal, 0) + "%"; color: Theme.text; font.pixelSize: 16; textFormat: Text.PlainText }
                 Text { Layout.fillWidth: true; text: [root.dataStatus(), root.state.actionMessage, root.telemetry.error, root.telemetry.networkError].filter(value => value).join("\n"); color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 14; textFormat: Text.PlainText }
                 Repeater {

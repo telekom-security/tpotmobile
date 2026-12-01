@@ -67,7 +67,7 @@ T-Pot Mobile is developed specifically to make T-Pot a tangible, fully wireless 
 
 - [Raspberry Pi 4 model B](https://www.raspberrypi.com/products/raspberry-pi-4-model-b/) with 8GB of RAM, 64GB microSD card
 - [Waveshare 8" touch display](https://www.waveshare.com/8inch-dsi-lcd-c.htm)
-- [Waveshare UPS HAT](https://www.waveshare.com/wiki/UPS_HAT) with 2 * 18650 batteries
+- Optional for battery operation: [Waveshare UPS HAT](https://www.waveshare.com/wiki/UPS_HAT) with 2 * 18650 batteries
 - [ZTE MF79U Wingle CAT4-4G](https://www.amazon.de/gp/product/B08WPXRTRL) with the USB plug removed
 - Nuts and standoff assortment for [M2.5](https://www.amazon.de/gp/product/B08M3BVC9Q) and [M3](https://www.amazon.de/gp/product/B08M3BVC9Q?th=1)
 
@@ -83,7 +83,7 @@ T-Pot Mobile is developed specifically to make T-Pot a tangible, fully wireless 
 
 - [Raspberry Pi 4 model B](https://www.raspberrypi.com/products/raspberry-pi-4-model-b/) with 8GB of RAM, 64GB microSD card
 - [Waveshare 4.3" touch display](https://www.waveshare.com/wiki/4.3inch_DSI_LCD), make sure to order the version including the [case](https://www.amazon.de/dp/B08LH5MFVS)
-- [Waveshare UPS HAT](https://www.waveshare.com/wiki/UPS_HAT) with 2 * 18650 batteries
+- Optional for battery operation: [Waveshare UPS HAT](https://www.waveshare.com/wiki/UPS_HAT) with 2 * 18650 batteries
 - [ZTE MF79U Wingle CAT4-4G](https://www.amazon.de/gp/product/B08WPXRTRL) with the USB plug removed
 - [Nuts and standoff assortment](https://www.amazon.de/gp/product/B08M3BVC9Q) 
 
@@ -110,7 +110,7 @@ cd tpotmobile
 bash install.sh
 ```
 
-Before any packages or boot settings change, select the display and sudo mode, enter your login password if needed, and confirm the installation. Secure sudo (the default) requires an existing login password; use `passwd` first if your account only has an SSH key. The upstream Mobile installer then runs unattended at the pinned commit. `--ui-only` skips display and sudo-mode selection and leaves the sudo mode unchanged.
+Before any packages or boot settings change, select the display, whether a UPS HAT is used (default: Yes), and sudo mode, enter your login password if needed, and confirm the installation. Secure sudo (the default) requires an existing login password; use `passwd` first if your account only has an SSH key. The upstream Mobile installer then runs unattended at the pinned commit. `--ui-only` skips display, UPS and sudo-mode selection and preserves the saved choices. Existing installations without the new UPS setting continue to assume a UPS HAT. See [UPS HAT configuration](#ups-hat-configuration) to change that choice later.
 
 Review the summary before confirming; pressing Enter cancels by default. Once started, the installer shows a heading for each phase and streams the command output live. Set `NO_COLOR=1` for plain installer headings over SSH; redirected headings are already plain text.
 
@@ -136,10 +136,10 @@ For subsequent updates of **this Qt installation**, run `bash install.sh --ui-on
 
 ##  5. <a name='Usage'></a>Usage
 ###  5.1. <a name='Turnon'></a>Turn on
-- After turning the device on (UPS HAT power switch in on-position) the device will automatically boot and wait for the mobile network / WiFi to be fully enabled.
+- After connecting power (or switching the UPS HAT on, if fitted) the device will automatically boot and wait for the mobile network / WiFi to be fully enabled.
 - The touchscreen remains usable while services start. Actual startup time depends on the SD card, network and container load.
 ###  5.2. <a name='Turnoff'></a>Turn off
-- After [Shutting Down](#power-off) the device can be turned off (UPS HAT power switch in off-position). Always shutdown the device first to avoid damaging the elasticsearch index and / or filesystem.
+- After [Shutting Down](#power-off) the power supply can be disconnected or the UPS HAT switched off. Always shutdown the device first to avoid damaging the elasticsearch index and / or filesystem.
 
 ##  6. <a name='T-PotMobileUI'></a>T-Pot Mobile UI
 The native Qt Quick UI follows the [Attack Map style guide](https://github.com/telekom-security/t-pot-attack-map/blob/a2f737c90387a60776a36b994049b51af94c0288/docs/STYLE_GUIDE.md): black and deep petrol surfaces, magenta focus and selection, petrol control borders and a shared protocol-family palette for events, map effects and target services. [Theme.js](qml/Theme.js) owns the colour tokens. Russo One and Atkinson Hyperlegible Next are [bundled with their OFL licenses](fonts/) for offline use; numeric readouts retain fixed-width figures. Mobile keeps its own touch layouts at both display sizes. All interface text is English. Elasticsearch, DNS, I2C and subprocess work run in background workers, not touch handlers. Only the current page is loaded; models, animations and history are bounded.
@@ -149,7 +149,7 @@ The native Qt Quick UI follows the [Attack Map style guide](https://github.com/t
 
 ###  6.1. <a name='WaitingforElasticsearch'></a>Waiting for Elasticsearch
 - A size-adapted canonical T-Pot ANSI splash is shown during startup. It switches to Overview after a displayed splash frame and a successful event poll, without a fixed countdown. **Open UI** allows immediate access even while Elasticsearch is unavailable. The offline boot logo is generated from the same pinned upstream pixel data as the approved mockup.
-- The compact header shows the clock, Wi-Fi arcs, battery icon and data/follow indicators. The 8-inch header also labels Public IP and the development baseline. Tap Wi-Fi/battery icons for numeric values and errors; charging uses an upward arrow inside the battery. Tap the data indicator for stale/connection information.
+- The compact header shows the clock, Wi-Fi arcs, battery or external-power icon and data/follow indicators. The 8-inch header also labels Public IP and the development baseline. Tap Wi-Fi/battery icons for numeric values and errors; charging uses an upward arrow inside the battery. Without a configured UPS, a plug icon opens an **EXTERNAL POWER** explanation instead of battery readings. Tap the data indicator for stale/connection information.
 - Status indicators share a vector drawing grid and centered 46x46px touch areas, rather than mixing font glyphs with drawn icons.
 - Errors and stale data are labelled. Last valid data is retained; an unavailable count is `--`, not a fabricated zero.
 ###  6.2. <a name='StatsMode'></a>Stats Mode
@@ -168,7 +168,7 @@ The native Qt Quick UI follows the [Attack Map style guide](https://github.com/t
 ###  6.4. <a name='OpenDialogBox'></a>Touch controls and details
 - Use the visible bottom navigation: **Overview**, **Map**, **Events**, **Tops**, **System**. Explicit touch controls replace the legacy swipe-to-open menu.
 - Tap an event for scrollable details. Commands, credentials and requests are displayed as plain text, never executed or interpreted as markup.
-- Overview initially follows the latest event. The header's data-status icon reports event and statistics health, not device actions. Beside it, **Ⅱ LIVE** freezes both Alarm Intelligence and the Attack Stream; **▶ PAUSED** resumes both at the newest event. Selecting a card while live instead shows **HELD**: its details stay visible while the stream continues. Data collection continues in both modes. Events uses two columns on 8 inches and full-width compact rows on 4.3 inches, with at least three complete fixture event cards visible. Events and Tops omit the Overview count cards.
+- Overview initially follows the latest event. The header's data-status icon reports event and statistics health, not device actions. Beside it, **Ⅱ LIVE** freezes both Alarm Intelligence and the Attack Stream; **▶ PAUSED** resumes both at the newest event. The control remains available with an empty stream, including before the first event arrives. Selecting a card while live instead shows **HELD**: its details stay visible while the stream continues. Data collection continues in both modes. Events uses two columns on 8 inches and full-width compact rows on 4.3 inches, with at least three complete fixture event cards visible. Events and Tops omit the Overview count cards.
 - A service pill shows the port-derived service name and destination port, e.g. **Docker / 2375**. Its dot and border use the same family colour as Alarm Intelligence, the map and Top Ports. The 64 mapped ports follow the Attack Map catalogue; the palette has twelve families including **Other**. These are port labels, not traffic inspection. The honeypot name is separate; a magenta card outline marks the current selection regardless of service.
 - Stream cards give the honeypot name its own line and group the service pill with a reputation pill (wax outline, e.g. **Known attacker**) in a separate chip row below country and IP; map cards place the same chip row directly below the name. T-Pot only sets `ip_rep` for listed addresses: without it, no reputation pill is shown and Alarm Intelligence reports **Unknown**. On the 4.3-inch Events page the command preview shares the chip row, so three complete cards remain visible.
 - Distribution legends form compact right-anchored blocks, vertically centered beside the donuts, with left-aligned names and right-aligned values.
@@ -179,14 +179,15 @@ The native Qt Quick UI follows the [Attack Map style guide](https://github.com/t
 - **Back** dismisses alarm details/histogram; **Close** dismisses status popovers; **Cancel** dismisses a power confirmation.
 ####  6.4.2. <a name='MapStats'></a>Presentation and system status
 - **System / Enable demo** enables presentation mode, off by default. It rotates through **Overview → Map → Events → Tops** every 20 seconds while **LIVE**. **System** remains available by touch but never appears in the rotation. Manual navigation during a demo pauses the stream and rotation; the global **▶ PAUSED** button resumes both. Selecting an event also holds rotation until you return to live. Open popovers and fullscreen histograms suspend rotation while visible. **Disable demo** turns rotation off without changing the stream's pause state. Reboot and Power off are near the top of System, before container status, and still require confirmation.
-- **System** shows CPU, RAM, temperature, Mobile container state, network information, UPS readings and a bounded 10-minute power history. System/UPS sampling is about every 5 seconds; network/container status about every 30 seconds.
-- Valid discharge measurements cap brightness at 60%, respecting lower manual choices. A manual change overrides the cap until the next observed power-source transition. Unknown charging state does not change brightness. The display and honeypots stay on; screen blanking is disabled.
+- **System** shows CPU, RAM, temperature, Mobile container state and network information. With a configured UPS it also shows UPS readings and a bounded 10-minute power history. System/UPS sampling is about every 5 seconds; network/container status about every 30 seconds.
+- Without a UPS HAT, **System** shows **External power / UPS disabled**. No INA219 sensor is opened or polled, and battery readings, history, automatic dimming and low-battery shutdown are disabled. Manual brightness, reboot and power-off remain available. The plug indicates the configured mode, not a measured external power connection; see [UPS HAT configuration](#ups-hat-configuration).
+- With a configured UPS, valid discharge measurements cap brightness at 60%, respecting lower manual choices. A manual change overrides the cap until the next observed power-source transition. Unknown charging state does not change brightness. The display and honeypots stay on; screen blanking is disabled.
 - The brightness percentage comes from the DSI backlight, independently of UPS telemetry. While dragging, the slider previews the selected percentage; releasing it requests that setting once. In fixture mode the same control changes only the simulated value.
 - Battery percentage is a voltage-based **estimate**, not a calibrated fuel gauge. Three consecutive valid discharge readings below 10% request shutdown. Missing or invalid readings never trigger power-off.
 ####  6.4.3. <a name='Reboot'></a>Reboot
 - **System / Reboot** requires confirmation and stops honeypot operation while rebooting.
 ####  6.4.4. <a name='PowerOff'></a>Power Off
-- **System / Power off** requires confirmation. Use it before switching off the UPS to protect the filesystem and Elasticsearch data.
+- **System / Power off** requires confirmation. Use it before disconnecting power or switching off the UPS to protect the filesystem and Elasticsearch data.
 
 ##  7. <a name='MaintenanceandTroubleshooting'></a>Maintenance and Troubleshooting
 ###  7.1. <a name='Connectakeyboard'></a>Connect a keyboard
@@ -207,6 +208,23 @@ The native Qt Quick UI follows the [Attack Map style guide](https://github.com/t
 - The T-Pot checkout is pinned (detached HEAD); do not use `git pull` to upgrade it. To deploy a newer tested baseline, use its matching tpotmobile installer on a fresh card. A UI-only update does not migrate T-Pot.
 - Update tpotmobile: update the checkout, then `bash install.sh --ui-only`. Installed code is a root-owned copy; `git pull` alone does not change the running UI.
 - Update docker images: `cd tpotce && docker compose -f docker-compose.yml pull`
+
+#### UPS HAT configuration
+The UPS setting is stored in **`/etc/tpotmobile.ini`**, not in the T-Pot `.env` file. To change it after installation, run `sudoedit /etc/tpotmobile.ini` and add or update this section, preserving the existing `[tpot]` section and its `project` value:
+
+```ini
+[hardware]
+ups_hat = false
+```
+
+Use `false` without a UPS HAT and `true` when a UPS HAT is connected. A missing `[hardware]` section or `ups_hat` option defaults to `true` for compatibility with existing installations. UI-only updates retain an explicit `false`; they do not ask the hardware question again. Invalid or unreadable configuration is reported as a startup error rather than silently disabling UPS monitoring.
+
+After saving, restart only the display:
+
+```bash
+sudo systemctl restart tpotdisplay.service
+```
+
 ###  7.6. <a name='NetworkSettings'></a>Network Settings
 - Raspbian uses Network Manager by default.
 - You can find and adjust network connections in `/etc/NetworkManager/system-connections`.
@@ -232,7 +250,7 @@ python3 -m venv --system-site-packages .venv
 ```
 For macOS development only, install `PyQt6` into that environment; deployment uses Trixie system packages.
 
-The separate `--fixture` mode is labelled by the amber status indicator and status/boot popovers, and never creates an Elasticsearch client, reads real hardware, or executes power/brightness commands. Scenarios: `normal`, `empty`, `burst`, `offline`, `partial`, `low-battery`, `charging`. It is not the live presentation mode. The fixture uses clearly synthetic IPs, credentials and destination coordinates.
+The separate `--fixture` mode is labelled by the amber status indicator and status/boot popovers, and never creates an Elasticsearch client, reads real hardware, or executes power/brightness commands. Fixtures ignore `/etc/tpotmobile.ini` and simulate a UPS by default. Scenarios: `normal`, `empty`, `burst`, `offline`, `partial`, `low-battery`, `charging`. It is not the live presentation mode. The fixture uses clearly synthetic IPs, credentials and destination coordinates.
 ```
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python display.py --fixture --snapshot /tmp/tpot-preview.png --size 1280x800

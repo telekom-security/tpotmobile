@@ -62,6 +62,14 @@ Item {
                     ctx.strokeStyle = Theme.warn
                     ctx.beginPath(); ctx.moveTo(5, 5); ctx.lineTo(27, 27); ctx.stroke()
                 }
+            } else if (icon.kind === "power") {
+                ctx.beginPath()
+                ctx.moveTo(11, 4); ctx.lineTo(11, 10)
+                ctx.moveTo(21, 4); ctx.lineTo(21, 10)
+                ctx.moveTo(7, 10); ctx.lineTo(25, 10); ctx.lineTo(25, 15)
+                ctx.quadraticCurveTo(25, 23, 16, 23)
+                ctx.quadraticCurveTo(7, 23, 7, 15); ctx.closePath()
+                ctx.moveTo(16, 23); ctx.lineTo(16, 29); ctx.stroke()
             } else if (icon.kind === "battery") {
                 ctx.strokeStyle = typeof icon.value === "number" && icon.value < 10 ? Theme.error : Theme.text
                 ctx.strokeRect(2, 6, 26, 20)
@@ -95,6 +103,6 @@ Item {
     Component.onCompleted: drawing.requestPaint()
     TapHandler { onTapped: icon.clicked() }
     Accessible.role: Accessible.Button
-    Accessible.name: kind === "wifi" ? "Wi-Fi details" : kind === "battery" ? charging ? "Battery charging; details" : "Battery details" : kind === "fixture" ? "Synthetic fixture information" : kind === "pause" ? "Live; pause alarm and stream" : kind === "resume" ? followLabel + "; resume live alarms" : "Data status"
+    Accessible.name: kind === "wifi" ? "Wi-Fi details" : kind === "battery" ? charging ? "Battery charging; details" : "Battery details" : kind === "power" ? "External power; UPS disabled; details" : kind === "fixture" ? "Synthetic fixture information" : kind === "pause" ? "Live; pause alarm and stream" : kind === "resume" ? followLabel + "; resume live alarms" : "Data status"
     Accessible.onPressAction: clicked()
 }

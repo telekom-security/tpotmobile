@@ -77,6 +77,14 @@ if ! $UI_ONLY; then
         2) display=8; display_label="Waveshare 8-inch" ;;
         *) echo "Invalid display choice." >&2; exit 1 ;;
     esac
+    heading "UPS HAT"
+    printf '  1) Yes (default)\n  2) No, external power only\n' >&2
+    read -r -p "Use a UPS HAT? [1]: " choice
+    case "$choice" in
+        1|"") ups_hat=yes; ups_label="Enabled" ;;
+        2) ups_hat=no; ups_label="Disabled (external power)" ;;
+        *) echo "Invalid UPS HAT choice." >&2; exit 1 ;;
+    esac
     heading "sudo after installation"
     printf '  1) Require a password (default)\n  2) Allow passwordless sudo\n' >&2
     read -r -p "Select sudo mode [1]: " choice
@@ -115,7 +123,7 @@ if $UI_ONLY; then
 else
     sudo_label="Passwordless"
     if $secure_mode; then sudo_label="Password required"; fi
-    printf '  Display:   %s\n  sudo:      %s\n  T-Pot:     Mobile (%s)\n' "$display_label" "$sudo_label" "${TPOT_COMMIT:0:8}" >&2
+    printf '  Display:   %s\n  UPS HAT:   %s\n  sudo:      %s\n  T-Pot:     Mobile (%s)\n' "$display_label" "$ups_label" "$sudo_label" "${TPOT_COMMIT:0:8}" >&2
 fi
 read -r -p "Start installation now? [y/N]: " answer
 case "$answer" in
@@ -207,6 +215,7 @@ if ! $UI_ONLY; then
     fi
     printf '[tpot]\nproject=%s\n' "$project" | sudo tee /etc/tpotmobile.ini >/dev/null
     sudo chmod 644 /etc/tpotmobile.ini
+    sudo python3 "$SOURCE/tools/configure.py" hardware /etc/tpotmobile.ini --ups-hat "$ups_hat"
     sed "s|@TPOT_DIR@|$TPOT_DIR|g" "$SOURCE/settings/tpot.service" | sudo tee /etc/systemd/system/tpot.service >/dev/null
 fi
 step "Configuring services"
@@ -235,5 +244,5 @@ heading "Installation complete"
 if $UI_ONLY; then
     echo "Display UI and compositor restarted. Check the display; no reboot is needed."
 else
-    echo "Reboot when ready, then check the display and UPS. T-Pot pulls missing images only."
+    echo "Reboot when ready, then check the display and configured hardware. T-Pot pulls missing images only."
 fi

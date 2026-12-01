@@ -4,6 +4,8 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import threading
@@ -276,6 +278,14 @@ class PowerTests(unittest.TestCase):
         device.getBusVoltage_V()
         self.assertEqual(device.read.call_count, 1)
 
+    def test_ina219_closes_bus_when_initialization_fails(self):
+        bus = Mock()
+        with patch("modules.ina219_module.smbus2.SMBus", return_value=bus), \
+             patch.object(INA219, "set_calibration_32V_2A", side_effect=OSError("missing sensor")):
+            with self.assertRaisesRegex(OSError, "missing sensor"):
+                INA219(addr=0x42)
+        bus.close.assert_called_once_with()
+
     def test_no_control_when_ups_is_unavailable(self):
         sampler = SystemSampler()
         with patch("modules.ina219_module.INA219", side_effect=OSError("missing")), patch("modules.system.control") as helper:
@@ -284,6 +294,74 @@ class PowerTests(unittest.TestCase):
         self.assertEqual(data["battery"], {})
         self.assertIn("missing", data["error"])
         self.assertFalse(data["shutdown"])
+
+    def test_disabled_ups_skips_sensor_and_automation_but_keeps_system_controls(self):
+        readings = {
+            "/proc/stat": "cpu 200 0 100 1700 0 0 0 0\n",
+            "/proc/meminfo": "MemTotal: 8192000 kB\nMemAvailable: 4096000 kB\n",
+            "/sys/class/thermal/thermal_zone0/temp": "45000",
+        }
+        sampler = SystemSampler(ups_enabled=False)
+        sampler.previous_cpu = (1000, 800)
+        self.addCleanup(sampler.close)
+        with patch("modules.system.Path.read_text", autospec=True, side_effect=lambda path: readings[str(path)]), \
+             patch("modules.system.command", return_value='{"brightness":75}') as command, \
+             patch("modules.system.control", return_value={"brightness": 85}) as helper, \
+             patch("modules.ina219_module.INA219", side_effect=AssertionError("UPS is disabled")), \
+             patch.object(sampler.policy, "update", side_effect=AssertionError("Battery policy is disabled")):
+            data = sampler.sample()
+            self.assertEqual(data["battery"], {})
+            self.assertEqual(data["history"], [])
+            self.assertFalse(data["shutdown"])
+            self.assertEqual(data["error"], "")
+            self.assertAlmostEqual(data["cpu"], 10)
+            self.assertEqual(data["ramUsed"], 4000)
+            self.assertEqual(data["temperature"], 45)
+            self.assertEqual(data["brightness"], 75)
+            helper.assert_not_called()
+            self.assertEqual(sampler.manual_brightness(85), {"brightness": 85})
+            command.return_value = '{"brightness":85}'
+            self.assertEqual(sampler.sample()["brightness"], 85)
+            helper.assert_called_once_with("brightness", 85)
+
+    def test_ups_initialization_retries_with_backoff_and_logs_once(self):
+        sampler = SystemSampler()
+        now = [100.0]
+        with patch("modules.ina219_module.INA219", side_effect=OSError("missing")) as sensor, \
+             patch("modules.system.time.monotonic", side_effect=lambda: now[0]), \
+             patch("modules.system.control", return_value={"brightness": 60}), \
+             self.assertLogs("root", level="WARNING") as messages:
+            sampler.sample()
+            now[0] = 104.0
+            sampler.sample()
+            now[0] = 105.0
+            sampler.sample()
+            now[0] = 114.0
+            sampler.sample()
+            now[0] = 115.0
+            sampler.sample()
+            now[0] = 135.0
+            sampler.sample()
+            now[0] = 174.0
+            sampler.sample()
+            now[0] = 175.0
+            sampler.sample()
+            now[0] = 234.0
+            sampler.sample()
+            now[0] = 235.0
+            sampler.sample()
+            now[0] = 294.0
+            sampler.sample()
+            now[0] = 295.0
+            data = sampler.sample()
+
+        self.assertEqual(sensor.call_count, 7)
+        self.assertEqual(
+            sum(record.message.startswith("UPS telemetry unavailable:") for record in messages.records),
+            1,
+        )
+        self.assertIn("UPS: missing", data["error"])
+        self.assertEqual(data["battery"], {})
 
     def test_history_expires_by_time_even_when_sensor_fails(self):
         sampler = SystemSampler()
@@ -295,6 +373,78 @@ class PowerTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_legacy_config_keeps_ups_enabled(self):
+        from modules.system import read_ups_enabled
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.ini"
+            for content in ("[tpot]\nproject=tpotce\n", "[tpot]\nproject=tpotce\n[hardware]\n"):
+                with self.subTest(content=content):
+                    path.write_text(content)
+                    self.assertTrue(read_ups_enabled(path))
+
+    def test_ups_config_preserves_settings_and_original_backup(self):
+        from modules.system import read_ups_enabled
+        from tools.configure import hardware_config
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.ini"
+            original = "[tpot]\nproject=tpotce\n[hardware]\nother=keep\n"
+            path.write_text(original)
+            hardware_config(path, False)
+            self.assertFalse(read_ups_enabled(path))
+            settings = configparser.ConfigParser()
+            settings.read(path)
+            self.assertEqual(settings["tpot"]["project"], "tpotce")
+            self.assertEqual(settings["hardware"]["other"], "keep")
+            first = path.read_text()
+            hardware_config(path, False)
+            self.assertEqual(path.read_text(), first)
+            hardware_config(path, True)
+            self.assertTrue(read_ups_enabled(path))
+            self.assertEqual(path.with_name("config.ini.tpotmobile.bak").read_text(), original)
+
+    def test_invalid_ups_config_is_not_defaulted(self):
+        from modules.system import read_ups_enabled
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.ini"
+            path.write_text("[hardware]\nups_hat=maybe\n")
+            with self.assertRaises(ValueError):
+                read_ups_enabled(path)
+            path.write_text("[hardware\n")
+            with self.assertRaises(configparser.Error):
+                read_ups_enabled(path)
+            with self.assertRaises(FileNotFoundError):
+                read_ups_enabled(Path(directory) / "missing.ini")
+
+    def test_hardware_config_cli_requires_and_saves_the_choice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.ini"
+            path.write_text("[tpot]\nproject=tpotce\n")
+            arguments = [sys.executable, str(ROOT / "tools/configure.py"), "hardware", str(path)]
+            result = subprocess.run(arguments + ["--ups-hat", "no"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            settings = configparser.ConfigParser()
+            settings.read(path)
+            self.assertFalse(settings.getboolean("hardware", "ups_hat"))
+            first = path.read_text()
+            result = subprocess.run(arguments, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--ups-hat", result.stderr)
+            self.assertEqual(path.read_text(), first)
+
+    def test_invalid_hardware_config_is_reported_at_startup(self):
+        import display
+
+        with patch.object(sys, "argv", ["display.py"]), \
+             patch("display.read_ups_enabled", side_effect=ValueError("Invalid UPS choice")), \
+             patch("display.QGuiApplication") as application, \
+             self.assertLogs(level="ERROR") as messages:
+            self.assertEqual(display.main(), 1)
+        application.assert_not_called()
+        self.assertTrue(any("Invalid UPS choice" in message for message in messages.output))
+
     def test_services_keep_gpu_access_without_docker_or_network_dependency(self):
         display = configparser.ConfigParser()
         display.read(ROOT / "settings" / "tpotdisplay.service")
@@ -376,8 +526,8 @@ class QtTests(unittest.TestCase):
         cls.application.setFont(QFont("Atkinson Hyperlegible Next"))
 
     def load_design(self, width=800, height=480, port=22, source_ip="2001:db8::1",
-                    honeypot="Cowrie", reputation="Known attacker"):
-        backend = Backend("normal")
+                    honeypot="Cowrie", reputation="Known attacker", ups_enabled=True):
+        backend = Backend("normal", ups_enabled=ups_enabled)
         sample = [normalize(hit(index, type=honeypot, geoip={
             "country_name": "Germany" if index % 2 == 0 else "Japan",
             "country_code2": "DE" if index % 2 == 0 else "JP",
@@ -411,6 +561,77 @@ class QtTests(unittest.TestCase):
         self.addCleanup(dispose)
         QTest.qWait(70)
         return backend, engine, window
+
+    def test_external_power_ui_keeps_manual_controls_at_both_sizes(self):
+        def tap(window, item):
+            point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+            QTest.qWait(30)
+
+        for width, height in ((800, 480), (1280, 800)):
+            with self.subTest(width=width, height=height):
+                backend, engine, window = self.load_design(width, height, ups_enabled=False)
+                backend.receive_system({"brightness": 75})
+                power = visual_items(window, "statusIcon")[-1]
+                self.assertEqual(power.property("kind"), "power")
+                expression = QQmlExpression(engine.contextForObject(power), power, "Accessible.name")
+                accessible, _ = expression.evaluate()
+                self.assertFalse(expression.hasError(), expression.error().toString())
+                self.assertIn("UPS disabled", accessible)
+                tap(window, power)
+                self.assertEqual(window.property("statusTitle"), "EXTERNAL POWER")
+                self.assertEqual(window.property("statusText"),
+                                 "UPS HAT not configured. Battery monitoring and battery-based automation are disabled.")
+                close = next(item for item in visual_items(window, "touchControl")
+                             if item.isVisible() and item.property("text") == "Close")
+                tap(window, close)
+                window.setProperty("page", 4)
+                QTest.qWait(50)
+                texts = [item for item in visual_items(window, "") if isinstance(item.property("text"), str)]
+                self.assertTrue(any(item.isVisible() and item.property("text") == "External power / UPS disabled"
+                                    for item in texts))
+                self.assertFalse(any(item.isVisible() and item.property("text").startswith(("Battery estimate", "Battery cap:"))
+                                     for item in texts))
+                caption = next(item for item in texts if item.property("text") == "Valid power readings / trailing 10 minutes")
+                self.assertFalse(caption.isVisible())
+                chart = next(item for item in caption.parentItem().childItems() if item.objectName() == "histogram")
+                self.assertFalse(chart.isVisible())
+                slider = next(item for item in visual_items(window, "") if item.property("stepSize") == 1)
+                content = visual_items(window, "pageContent")[0]
+                self.assertTrue(slider.isVisible() and slider.isEnabled())
+                self.assertLessEqual(slider.mapToScene(QPointF(0, slider.height())).y(),
+                                     content.mapToScene(QPointF(0, content.height())).y())
+                point = slider.mapToScene(QPointF(slider.width() * .9, slider.height() / 2)).toPoint()
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+                self.assertEqual(backend.system_worker.actions[-1][0], "brightness")
+                self.assertGreater(backend.system_worker.actions[-1][1], 60)
+                controls = {item.property("text"): item for item in visual_items(window, "touchControl") if item.isVisible()}
+                for action, label in (("reboot", "Reboot"), ("poweroff", "Power off")):
+                    tap(window, controls[label])
+                    self.assertEqual(window.property("powerAction"), action)
+                    cancel = next(item for item in visual_items(window, "touchControl")
+                                  if item.isVisible() and item.property("text") == "Cancel")
+                    tap(window, cancel)
+
+    def test_configured_ups_keeps_battery_ui_when_sensor_is_unavailable(self):
+        for width, height in ((800, 480), (1280, 800)):
+            with self.subTest(width=width, height=height):
+                backend, _, window = self.load_design(width, height)
+                backend.receive_system({"battery": {}, "history": [], "error": "UPS: sensor unavailable"})
+                power = visual_items(window, "statusIcon")[-1]
+                self.assertEqual(power.property("kind"), "battery")
+                power.clicked.emit()
+                self.assertEqual(window.property("statusTitle"), "BATTERY / UPS")
+                self.assertIn("sensor unavailable", window.property("statusText"))
+                next(item for item in visual_items(window, "touchControl")
+                     if item.isVisible() and item.property("text") == "Close").clicked.emit()
+                window.setProperty("page", 4)
+                QTest.qWait(50)
+                caption = next(item for item in visual_items(window, "")
+                               if item.property("text") == "Valid power readings / trailing 10 minutes")
+                self.assertTrue(caption.isVisible())
+                chart = next(item for item in caption.parentItem().childItems() if item.objectName() == "histogram")
+                self.assertTrue(chart.isVisible())
 
     def test_presentation_skips_system_and_starts_at_overview(self):
         _, _, window = self.load_design()
@@ -491,6 +712,33 @@ class QtTests(unittest.TestCase):
         self.assertTrue(backend.state["following"])
         self.assertEqual(backend.selected, latest)
         self.assertEqual(backend.events.rows, [latest])
+
+    def test_live_button_can_pause_an_empty_stream(self):
+        for width, height in ((800, 480), (1280, 800)):
+            with self.subTest(width=width, height=height):
+                backend, _, window = self.load_design(width, height)
+                backend.receive_data({"events": []})
+                QTest.qWait(20)
+                toggle = next(item for item in visual_items(window, "statusIcon")
+                              if item.property("followToggle"))
+                point = toggle.mapToScene(QPointF(toggle.width() / 2, toggle.height() / 2)).toPoint()
+                for following in (False, True, False):
+                    self.assertTrue(toggle.isEnabled())
+                    self.assertEqual(toggle.opacity(), 1.0)
+                    QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+                    QTest.qWait(20)
+                    self.assertEqual(backend.state["following"], following)
+                    self.assertEqual(backend.state["streamPaused"], not following)
+
+                latest = normalize(hit(99)).variant()
+                backend.receive_data({"events": [latest]})
+                self.assertEqual(backend.events.rows, [])
+                self.assertEqual(backend.selected, {})
+                QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
+                QTest.qWait(20)
+                self.assertTrue(backend.state["following"])
+                self.assertEqual(backend.selected, latest)
+                self.assertEqual(backend.events.rows, [latest])
 
     def test_live_follow_and_held_selection(self):
         backend = Backend("normal")
@@ -938,6 +1186,26 @@ class QtTests(unittest.TestCase):
             self.assertIn("simulated", backend.state["actionMessage"])
             self.assertLessEqual(backend.events.rowCount(), 200)
 
+    def test_no_ups_workers_keep_manual_brightness_without_battery_data(self):
+        for fixture in (None, "low-battery"):
+            with self.subTest(fixture=fixture), \
+                 patch("modules.system.command", return_value='{"brightness":85}'), \
+                 patch("modules.system.control", return_value={"brightness": 85}), \
+                 patch.object(SystemSampler, "network", return_value={}), \
+                 patch("modules.ina219_module.INA219", side_effect=AssertionError("UPS is disabled")):
+                backend = Backend(fixture, ups_enabled=False)
+                try:
+                    worker = backend.system_worker
+                    worker.snapshot.connect(lambda _: worker.stop.set())
+                    backend.brightness(85)
+                    worker.run()
+                    self.assertFalse(backend.state["upsEnabled"])
+                    self.assertEqual(backend.state["system"]["battery"], {})
+                    self.assertEqual(backend.state["system"]["history"], [])
+                    self.assertEqual(backend.state["system"]["brightness"], 85)
+                finally:
+                    backend.close()
+
     def test_navigation_does_not_wait_for_acquisition(self):
         backend = Backend("normal")
         with patch("modules.backend.Acquisition.statistics", side_effect=lambda _: time.sleep(1)) as stats:
@@ -1001,8 +1269,9 @@ class QtTests(unittest.TestCase):
         errors = []
         previous = qInstallMessageHandler(lambda _kind, _context, message: errors.append(message))
         try:
-            for width, height in ((800, 480), (1280, 800)):
-                backend = Backend("normal")
+            for width, height, ups_enabled in ((800, 480, True), (800, 480, False),
+                                               (1280, 800, True), (1280, 800, False)):
+                backend = Backend("normal", ups_enabled=ups_enabled)
                 backend.start()
                 engine = QQmlApplicationEngine()
                 for name, value in (("backend", backend), ("fixtureWidth", width), ("fixtureHeight", height), ("uiFontFamily", self.application.font().family()), ("uiMonoFamily", self.application.font().family())):
