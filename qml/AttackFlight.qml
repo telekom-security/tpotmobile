@@ -11,46 +11,82 @@ Item {
     property bool destinationKnown: false
     property bool active: false
     property real progress: 0
-    property color accent: Theme.magenta
+    property string family: "other"
+    readonly property color accent: Theme.familyColor(family)
+    readonly property real lineWidth: family === "other" ? 1.25 : 2
     readonly property real travel: Math.min(1, progress / .75)
-    readonly property real beamX: (1 - travel) * (1 - travel) * origin.x + 2 * (1 - travel) * travel * control.x + travel * travel * destination.x
-    readonly property real beamY: (1 - travel) * (1 - travel) * origin.y + 2 * (1 - travel) * travel * control.y + travel * travel * destination.y
+    // For a quadratic subcurve [a,b], its control points are P(a,a), P(a,b), P(b,b).
+    function curvePoint(a, b) {
+        const head = (1 - a) * (1 - b), bend = a + b - 2 * a * b, tail = a * b
+        return Qt.point(head * origin.x + bend * control.x + tail * destination.x,
+                        head * origin.y + bend * control.y + tail * destination.y)
+    }
+    readonly property point beamPosition: curvePoint(travel, travel)
     visible: active
-    function start(source, target, known, color) {
+    function start(source, target, known, serviceFamily) {
         motion.stop()
         origin = source
         destination = target
         destinationKnown = known
         control = Qt.point((source.x + target.x) / 2,
                            Math.min(source.y, target.y) - Math.min(130, Math.abs(source.x - target.x) * .3 + 30))
-        accent = color
+        family = serviceFamily
         progress = 0
         active = true
         motion.start()
     }
     function stop() { motion.stop(); active = false; progress = 0 }
-    Shape {
-        anchors.fill: parent
-        visible: flight.destinationKnown
-        opacity: Math.min(1, flight.progress * 8) * (1 - flight.progress) * .5
-        ShapePath {
-            strokeColor: flight.accent
-            strokeWidth: 2
-            fillColor: "transparent"
-            startX: flight.origin.x
-            startY: flight.origin.y
-            PathQuad {
-                x: flight.destination.x; y: flight.destination.y
-                controlX: flight.control.x; controlY: flight.control.y
+    Item {
+        anchors.fill: parent; visible: flight.destinationKnown
+        opacity: Math.min(1, flight.progress * 8) * (1 - flight.progress) * .85
+        Repeater {
+            id: segments
+            model: 8
+            Shape {
+                id: segment
+                required property int index
+                anchors.fill: parent
+                readonly property real a: index / segments.model
+                readonly property real b: (index + 1) / segments.model
+                readonly property point start: flight.curvePoint(a, a)
+                readonly property point bend: flight.curvePoint(a, b)
+                readonly property point end: flight.curvePoint(b, b)
+                opacity: .15 + .85 * b
+                ShapePath {
+                    strokeColor: flight.accent; strokeWidth: flight.lineWidth
+                    fillColor: "transparent"; capStyle: ShapePath.FlatCap
+                    startX: segment.start.x; startY: segment.start.y
+                    PathQuad {
+                        x: segment.end.x; y: segment.end.y
+                        controlX: segment.bend.x; controlY: segment.bend.y
+                    }
+                }
             }
         }
     }
     Rectangle {
         objectName: "attackBeam"
-        x: flight.beamX - width / 2; y: flight.beamY - height / 2
+        x: flight.beamPosition.x - width / 2; y: flight.beamPosition.y - height / 2
         width: 8; height: 8; radius: 4
         color: flight.accent
         visible: flight.destinationKnown && flight.progress < .78
+        Canvas {
+            id: halo
+            objectName: "flightHalo"
+            anchors.centerIn: parent; z: -1
+            width: parent.width + 24; height: width
+            visible: flight.family !== "other"
+            readonly property color tint: flight.accent
+            onTintChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d"), r = width / 2
+                const glow = ctx.createRadialGradient(r, r, 2, r, r, r)
+                glow.addColorStop(0, Qt.alpha(tint, .85))
+                glow.addColorStop(1, Qt.alpha(tint, 0))
+                ctx.clearRect(0, 0, width, height)
+                ctx.fillStyle = glow; ctx.fillRect(0, 0, width, height)
+            }
+        }
     }
     Rectangle {
         x: flight.origin.x - width / 2; y: flight.origin.y - height / 2

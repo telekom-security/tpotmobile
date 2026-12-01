@@ -20,8 +20,8 @@ from PyQt6.QtQuick import QQuickItem, QQuickWindow
 from PyQt6.QtTest import QTest
 from elasticsearch import Elasticsearch
 
-from modules.backend import Backend, EventModel, Worker
-from modules.events import Acquisition, EventBuffer, MAX_EVENTS, normalize
+from modules.backend import Backend, DataWorker, EventModel, Worker
+from modules.events import Acquisition, EventBuffer, MAX_EVENTS, normalize, target_service
 from modules.ina219_module import INA219
 from modules.system import Battery, PowerPolicy, SystemSampler
 from tools.configure import boot_config, environment
@@ -50,11 +50,38 @@ def hit(number: int, **source):
 
 
 class EventTests(unittest.TestCase):
+    def test_fixture_exercises_all_families_with_matching_examples(self):
+        worker = DataWorker("burst")
+        snapshots = []
+        worker.snapshot.connect(snapshots.append)
+        worker.snapshot.connect(lambda _: worker.stop.set())
+        worker.run_fixture()
+        events = snapshots[0]["events"]
+        self.assertEqual(len({event["family"] for event in events}), 12)
+        self.assertFalse(any("SMB" in event["command"] and event["protocol"] != "SMB" for event in events))
+        self.assertIn("", {event["reputation"] for event in events})
+        self.assertNotIn("Unknown", {event["reputation"] for event in events})
+
+    def test_target_services_keep_port_and_family_independent_of_honeypot(self):
+        for port, protocol, family in (
+            (22, "SSH", "shell"), ("000022", "SSH", "shell"), ("5432", "PostgreSQL", "data"),
+            (1080, "SOCKS", "vpn"), (2375, "Docker", "cloud"),
+            (6443, "Kubernetes", "cloud"), (65535, "Other", "other"),
+            (None, "Other", "other"),
+        ):
+            with self.subTest(port=port):
+                event = normalize(hit(1, dest_port=port, type="Beelzebub"))
+                data = event.variant()
+                self.assertEqual((data["protocol"], data.get("family"), data.get("port")),
+                                 (protocol, family, str(int(port)) if port is not None else ""))
+                self.assertIn(("LLM interface", "SSH / LLM"), event.details)
+
     def test_normalized_ui_fields_and_destination(self):
         event = normalize(hit(1, username="root", password="fixture-only", input="id",
                               ip_rep="Known attacker", geoip_ext={"latitude": 48.14, "longitude": 11.58}))
         data = event.variant()
         self.assertEqual(data["reputation"], "Known attacker")
+        self.assertEqual(normalize(hit(2)).variant()["reputation"], "")
         self.assertEqual(data["command"], "id")
         self.assertEqual(data["destinationLatitude"], 48.14)
         self.assertIsNone(normalize(hit(2)).variant()["destinationLatitude"])
@@ -65,7 +92,7 @@ class EventTests(unittest.TestCase):
         self.assertEqual(event.country_code, "")
         self.assertIsNone(event.latitude)
         self.assertIn(("Command", "<script>not markup</script>"), event.details)
-        self.assertEqual(event.protocol, "SSH")
+        self.assertEqual(event.target.protocol, "SSH")
 
     def test_bad_timestamp_is_not_silently_defaulted(self):
         for timestamp in ("invalid", "2026-10-31T12:00:00"):
@@ -128,13 +155,15 @@ class EventTests(unittest.TestCase):
         client.search.return_value = {"aggregations": {
             "counts": {"buckets": {duration: {"doc_count": 123} for duration in ("1m", "15m", "1h", "24h")}},
             "selected": {"timeline": {"buckets": [{"doc_count": 2, "key": 1793448000000}]},
-                         "countries": {"buckets": []}, "honeypots": {"buckets": []}, "services": {"buckets": []}},
+                         "countries": {"buckets": []}, "honeypots": {"buckets": []},
+                         "services": {"buckets": [{"key": 2375, "doc_count": 8}]}},
         }}
         result = Acquisition(client).statistics("24h")
         self.assertEqual(client.search.call_count, 1)
         self.assertEqual(result["counts"]["24h"], 123)
         self.assertEqual(result["timeline"], [2])
         self.assertEqual(result["timelineTimes"], [1793448000000])
+        self.assertEqual(result["services"], [{"port": "2375", "family": "cloud", "protocol": "Docker", "count": 8}])
         self.assertEqual(len(client.search.call_args.kwargs["aggs"]["counts"]["filters"]["filters"]), 4)
         with self.assertRaises(ValueError):
             Acquisition(client).statistics("forever")
@@ -346,23 +375,24 @@ class QtTests(unittest.TestCase):
                 raise RuntimeError(f"Cannot load test UI font: {path}")
         cls.application.setFont(QFont("Atkinson Hyperlegible Next"))
 
-    def load_design(self, width=800, height=480):
+    def load_design(self, width=800, height=480, port=22, source_ip="2001:db8::1",
+                    honeypot="Cowrie", reputation="Known attacker"):
         backend = Backend("normal")
-        sample = [normalize(hit(index, geoip={
+        sample = [normalize(hit(index, type=honeypot, geoip={
             "country_name": "Germany" if index % 2 == 0 else "Japan",
             "country_code2": "DE" if index % 2 == 0 else "JP",
             "latitude": 50.11 if index % 2 == 0 else 35.68,
             "longitude": 8.68 if index % 2 == 0 else 139.76,
-        }, geoip_ext={"latitude": 48.14, "longitude": 11.58},
+        }, dest_port=port, src_ip=source_ip, geoip_ext={"latitude": 48.14, "longitude": 11.58},
             username="root", password="fixture-only", input="uname -a; id",
-            ip_rep="Known attacker")).variant() for index in range(6)]
+            ip_rep=reputation)).variant() for index in range(6)]
         backend.receive_data({
             "events": sample, "eventsOk": True, "statsOk": True, "timeframe": "1h",
             "counts": {"1m": 42, "15m": 762, "1h": 3186, "24h": 28641},
             "timeline": [10, 30, 12, 44], "timelineTimes": [NOW.timestamp() * 1000 + i * 60000 for i in range(4)],
             "countries": [{"name": "Germany", "count": 1268, "code": "de"}, {"name": "Japan", "count": 318, "code": "jp"}],
             "honeypots": [{"name": "Cowrie", "count": 1268}, {"name": "Tanner", "count": 318}],
-            "services": [{"name": "SSH / 22", "count": 1268}],
+            "services": [{**target_service(port)._asdict(), "count": 1268}],
         })
         engine = QQmlApplicationEngine()
         context = engine.rootContext()
@@ -601,8 +631,8 @@ class QtTests(unittest.TestCase):
         for width, height in ((800, 480), (1280, 800)):
             backend, engine, window = self.load_design(width, height)
             counts = [1488, 467, 100003, 8]
-            backend.state["services"] = [{"name": name, "count": count} for name, count in
-                                        zip(("SSH / 22", "HTTP / 80", "SMB / 445", "SSH / 2222"), counts)]
+            backend.state["services"] = [{**target_service(port)._asdict(), "count": count} for port, count in
+                                        zip((22, 80, 445, 2222), counts)]
             backend.stateChanged.emit()
             window.setProperty("page", 3)
             QTest.qWait(60)
@@ -618,7 +648,7 @@ class QtTests(unittest.TestCase):
     def test_service_coordinates_and_local_timestamp_presentation(self):
         backend, engine, window = self.load_design(1280, 800)
         values = [item.property("text") for item in visual_items(window, "alarmValue")]
-        self.assertIn("22 / SSH", values)
+        self.assertIn("SSH / 22", values)
         self.assertIn("50.11° N / 8.68° E", values)
         value = visual_items(window, "displayTimestamp")[0].property("text")
         self.assertIn("2026-10-31 ", value)
@@ -630,13 +660,14 @@ class QtTests(unittest.TestCase):
             window.setProperty("page", 1)
             QTest.qWait(120)
             map_item = visual_items(window, "attackMap")[0]
+            cards_top = min(card.mapToItem(map_item, QPointF(0, 0)).y() for card in visual_items(window, "mapCard"))
             for marker in visual_items(window, "mapMarker")[:6]:
                 if not marker.isVisible():
                     continue
                 label = next(child for child in marker.childItems() if child.objectName() == "mapLabel")
                 origin = label.mapToItem(map_item, QPointF(0, 0))
                 self.assertGreaterEqual(origin.y(), 72)
-                self.assertLessEqual(origin.y() + label.height(), height - 128)
+                self.assertLessEqual(origin.y() + label.height(), cards_top - 16)
                 self.assertGreaterEqual(origin.x(), 8)
                 self.assertLessEqual(origin.x() + label.width(), width - 8)
                 expression = QQmlExpression(engine.rootContext(), map_item, f"project({marker.property('latitude')}, {marker.property('longitude')})")
@@ -676,7 +707,7 @@ class QtTests(unittest.TestCase):
         self.assertAlmostEqual(point.x(), (map_item.width() - image.property("paintedWidth")) / 2, places=3)
         self.assertAlmostEqual(point.y(), (map_item.height() - image.property("paintedHeight")) / 2, places=3)
         flight = visual_items(window, "attackFlight")[0]
-        expression = QQmlExpression(engine.rootContext(), flight, "start(Qt.point(100, 300), Qt.point(600, 200), true, '#e20074')")
+        expression = QQmlExpression(engine.rootContext(), flight, "start(Qt.point(100, 300), Qt.point(600, 200), true, 'shell')")
         expression.evaluate()
         self.assertFalse(expression.hasError())
         QTest.qWait(300)
@@ -687,16 +718,116 @@ class QtTests(unittest.TestCase):
         control = flight.property("control")
         expected_x = (1 - progress) ** 2 * source.x() + 2 * (1 - progress) * progress * control.x() + progress ** 2 * target.x()
         expected_y = (1 - progress) ** 2 * source.y() + 2 * (1 - progress) * progress * control.y() + progress ** 2 * target.y()
-        self.assertAlmostEqual(flight.property("beamX"), expected_x, places=3)
-        self.assertAlmostEqual(flight.property("beamY"), expected_y, places=3)
         beam = next(child for child in flight.childItems() if child.objectName() == "attackBeam")
         self.assertAlmostEqual(beam.x() + beam.width() / 2, expected_x, places=3)
         self.assertAlmostEqual(beam.y() + beam.height() / 2, expected_y, places=3)
         self.assertEqual(beam.property("color").name(), "#e20074")
-        self.assertLess(flight.property("beamY"), source.y())
+        self.assertLess(expected_y, source.y())
         QTest.qWait(1100)
         self.assertFalse(flight.property("active"))
         self.assertFalse(flight.isVisible())
+
+    def test_service_identity_across_stream_map_alarm_and_top_ports(self):
+        for width, height, port, label, color in ((800, 480, 2375, "Docker / 2375", "#d8bd55"),
+                                                  (1280, 800, 65535, "Other / 65535", "#7a7a85")):
+            with self.subTest(port=port):
+                backend, engine, window = self.load_design(width, height, port)
+                self.assertIn((label, color), [(v.property("text"), v.property("color").name())
+                                              for v in visual_items(window, "alarmValue")])
+                for page in (2, 1):
+                    window.setProperty("page", page)
+                    QTest.qWait(120)
+                    pills = visual_items(window, "servicePill")
+                    self.assertTrue(pills)
+                    self.assertTrue(all(p.property("label") == label and p.property("accent").name() == color
+                                        for p in pills))
+                backend.pings.emit(backend.model.rows)
+                QTest.qWait(80)
+                flight = visual_items(window, "attackFlight")[0]
+                self.assertEqual(flight.property("accent").name(), color)
+                self.assertEqual(flight.property("lineWidth"), 2 if port == 2375 else 1.25)
+                self.assertEqual(visual_items(window, "flightHalo")[0].isVisible(), port == 2375)
+                window.setProperty("page", 3)
+                QTest.qWait(60)
+                self.assertEqual(visual_items(window, "portFill")[0].property("color").name(), color)
+
+    def test_map_cards_omit_source_ip_and_long_flights_use_no_large_rasters(self):
+        ip = "2001:db8:1234:5678::abcd"
+        for width, height in ((800, 480), (1280, 800)):
+            _, engine, window = self.load_design(width, height, 11211, ip)
+            window.setProperty("page", 1)
+            QTest.qWait(120)
+            flight = visual_items(window, "attackFlight")[0]
+            QQmlExpression(engine.rootContext(), flight,
+                           f"start(Qt.point(0,{height}), Qt.point({width},10), true, 'data')").evaluate()
+            QTest.qWait(60)
+            with self.subTest(width=width, element="trail"):
+                rasters = [item for item in flight.findChildren(QQuickItem) if item.inherits("QQuickCanvasItem")]
+                self.assertFalse(any(item.width() * item.height() > 64 * 64 for item in rasters))
+            with self.subTest(width=width, element="address"):
+                cards = visual_items(window, "mapCard")
+                self.assertTrue(cards)
+                for card in cards:
+                    texts = [str(item.property("text")) for item in card.findChildren(QQuickItem)
+                             if item.property("text") is not None]
+                    self.assertFalse([text for text in texts if ip in text])
+                    self.assertLessEqual(card.height(), 72)
+
+    def test_stream_and_map_cards_group_service_and_reputation_pills(self):
+        def scene(item):
+            point = item.mapToScene(QPointF(0, 0))
+            return point.x(), point.y(), item.width(), item.height()
+
+        ip = "2001:db8:85a3:1234:5678:8a2e:370:7334"
+        for width, height, pages in ((800, 480, (2, 1)), (1280, 800, (0, 2, 1))):
+            _, _, window = self.load_design(width, height, 9200, ip, honeypot="Citrixhoneypot",
+                                            reputation="Mass scanner")
+            for page in pages:
+                window.setProperty("page", page)
+                QTest.qWait(120)
+                cards = visual_items(window, "mapCard" if page == 1 else "eventCard")
+                self.assertTrue(cards)
+                for number, card in enumerate(cards[:2]):
+                    with self.subTest(size=width, page=page, card=number):
+                        items = [item for item in card.findChildren(QQuickItem) if item.isVisible()]
+                        service = next(item for item in items if item.objectName() == "servicePill")
+                        reputation = next(item for item in items if item.objectName() == "reputationPill")
+                        name = next(item for item in items if item.property("text") == "Citrixhoneypot")
+                        clock = next(item for item in items if item.objectName() in ("eventTimestamp", "mapTimestamp"))
+                        sx, sy, sw, sh = scene(service)
+                        rx, ry, rw, _ = scene(reputation)
+                        cx, _, cw, _ = scene(card)
+                        self.assertEqual(reputation.property("label"), "Mass scanner")
+                        for pill in (service, reputation):
+                            caption = next(item for item in pill.childItems() if item.property("truncated") is not None)
+                            self.assertFalse(caption.property("truncated"))
+                        self.assertAlmostEqual(ry, sy, delta=0.5)
+                        self.assertAlmostEqual(rx, sx + sw + 6, delta=0.5)
+                        self.assertLessEqual(rx + rw, cx + cw)
+                        self.assertFalse(name.property("truncated"))
+                        for above in (name, clock):
+                            _, y, _, h = scene(above)
+                            self.assertLessEqual(y + h, sy)
+                        if width == 800 and page == 2:
+                            command = next(item for item in items if item.property("text") == "uname -a; id")
+                            mx, my, _, mh = scene(command)
+                            self.assertGreaterEqual(mx, rx + rw + 6)
+                            self.assertAlmostEqual(my + mh / 2, sy + sh / 2, delta=1)
+
+        _, _, window = self.load_design(reputation="")
+        self.assertEqual(visual_items(window, "visibleReputation")[0].property("text"), "Unknown")
+        for page in (2, 1):
+            window.setProperty("page", page)
+            QTest.qWait(120)
+            with self.subTest(missing_reputation_page=page):
+                self.assertTrue(visual_items(window, "servicePill"))
+                self.assertFalse(any(item.isVisible() for item in visual_items(window, "reputationPill")))
+                if page == 2:
+                    card = visual_items(window, "eventCard")[0]
+                    items = [item for item in card.findChildren(QQuickItem) if item.isVisible()]
+                    sx, _, sw, _ = scene(next(item for item in items if item.objectName() == "servicePill"))
+                    mx, _, _, _ = scene(next(item for item in items if item.property("text") == "uname -a; id"))
+                    self.assertLessEqual(mx - (sx + sw), 12.5)
 
     def test_boot_preview_and_status_popovers(self):
         backend, engine, window = self.load_design()

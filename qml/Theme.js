@@ -19,16 +19,13 @@ const error = "#e8453c"
 const veil = "#cc000000"
 const displayFont = "Russo One"
 const palette = [magenta, warn, key, rose, ok, muted]
-// Use the protocol names emitted by Mobile, without changing its port classification.
-const serviceColors = {
-    SSH: magenta, TELNET: magenta, ANDROID: magenta,
-    HTTP: key, HTTPS: key, FTP: text, SMB: text, RDP: rose, VNC: rose,
-    DATABASE: warn, REDIS: warn, MEDICAL: ok, PRINTER: ok,
-    EMAIL: "#a77cff", DNS: "#35c8bc", SNMP: "#35c8bc", VOIP: "#65b7f0"
+const familyColors = {
+    shell: magenta, web: key, files: text, desktop: rose, data: warn, ics: ok,
+    mail: "#a77cff", network: "#35c8bc", vpn: "#ff805a", voice: "#65b7f0",
+    cloud: "#d8bd55", other: other
 }
-function serviceColor(protocol) {
-    const name = String(protocol || "").split(" / ")[0]
-    return Object.prototype.hasOwnProperty.call(serviceColors, name) ? serviceColors[name] : other
+function familyColor(family) {
+    return Object.prototype.hasOwnProperty.call(familyColors, family) ? familyColors[family] : other
 }
 const known = {"cowrie": palette[0], "dionaea": palette[1], "tanner": palette[2], "honeytrap": palette[3]}
 
@@ -64,9 +61,8 @@ function timestamp(value) {
     return new Date(value).toLocaleString(Qt.locale("en_GB"), "yyyy-MM-dd HH:mm:ss t")
 }
 
-function service(event) {
-    const port = detail(event, "Port")
-    return (port ? port + " / " : "") + (event.protocol || "Unknown")
+function service(target) {
+    return target.protocol + (target.port ? " / " + target.port : "")
 }
 
 function coordinates(event) {

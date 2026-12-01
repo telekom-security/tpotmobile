@@ -295,7 +295,7 @@ ApplicationWindow {
             }
             Panel {
                 id: servicesPanel
-                readonly property real nameWidth: Math.ceil(Math.max(0, ...root.state.services.map(entry => portNameMetrics.advanceWidth(entry.name))))
+                readonly property real nameWidth: Math.ceil(Math.max(0, ...root.state.services.map(entry => portNameMetrics.advanceWidth(Theme.service(entry)))))
                 readonly property real valueWidth: Math.max(40, ...root.state.services.map(entry => portNumberMetrics.advanceWidth(Theme.count(entry.count, root.compact))))
                 FontMetrics { id: portNameMetrics; font.family: uiFontFamily; font.pixelSize: root.compact ? 13 : 16 }
                 FontMetrics { id: portNumberMetrics; font.family: uiMonoFamily; font.pixelSize: root.compact ? 14 : 16 }
@@ -313,7 +313,7 @@ ApplicationWindow {
                                 required property int index
                                 Layout.fillWidth: true; Layout.preferredWidth: root.width / 2 - 60
                                 Text {
-                                    text: modelData.name; color: Theme.text; font: portNameMetrics.font
+                                    text: Theme.service(modelData); color: Theme.text; font: portNameMetrics.font
                                     Layout.minimumWidth: servicesPanel.nameWidth
                                     Layout.maximumWidth: servicesPanel.nameWidth
                                     elide: Text.ElideRight
@@ -322,7 +322,7 @@ ApplicationWindow {
                                 Rectangle {
                                     objectName: "portTrack"
                                     Layout.fillWidth: true; height: 12; color: Theme.line; radius: 4
-                                    Rectangle { objectName: "portFill"; width: parent.width * modelData.count / Math.max(1, ...root.state.services.map(entry => entry.count)); height: parent.height; color: Theme.serviceColor(modelData.name); radius: 4 }
+                                    Rectangle { objectName: "portFill"; width: parent.width * modelData.count / Math.max(1, ...root.state.services.map(entry => entry.count)); height: parent.height; color: Theme.familyColor(modelData.family); radius: 4 }
                                 }
                                 Text {
                                     objectName: "portValue"
@@ -440,7 +440,7 @@ ApplicationWindow {
         active: root.page === 1
         sourceComponent: Component {
             Item {
-                AttackMap { anchors.fill: parent; compact: root.compact; animationsEnabled: root.animationsEnabled && !details.opened && !root.startupVisible; onSelected: identity => root.openEvent(identity) }
+                AttackMap { anchors.fill: parent; compact: root.compact; labelBottomMargin: mapCards.height + 32; animationsEnabled: root.animationsEnabled && !details.opened && !root.startupVisible; onSelected: identity => root.openEvent(identity) }
                 RowLayout {
                     anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 16
                     Text { text: "GLOBAL ATTACK RADAR" + (root.state.fixture ? " / FIXTURE" : ""); color: Theme.text; font.pixelSize: root.compact ? 16 : 19; style: Text.Outline; styleColor: Theme.background }
@@ -449,32 +449,38 @@ ApplicationWindow {
                     TouchButton { implicitHeight: 52; text: "← Back"; onClicked: root.navigateManually(0) }
                 }
                 RowLayout {
+                    id: mapCards
                     anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
                     anchors.margins: 16; spacing: 10
                     Repeater {
                         model: root.state.recentEvents.slice(0, root.compact ? 2 : 3)
                         Panel {
                             id: mapCard
+                            objectName: "mapCard"
                             required property var modelData
                             readonly property var event: modelData
-                            Layout.fillWidth: true; Layout.preferredHeight: 96
+                            Layout.fillWidth: true; Layout.preferredHeight: mapCardContent.implicitHeight + 20
                             color: Theme.veil
-                            readonly property color accent: Theme.serviceColor(event.protocol)
                             readonly property bool chosen: backend.selected.identity === event.identity
                             border.color: chosen ? Theme.magenta : Theme.line
                             border.width: chosen ? 2 : 1
                             RowLayout {
+                                id: mapCardContent
                                 anchors.fill: parent; anchors.margins: 10
                                 Image { Layout.preferredWidth: 42; Layout.preferredHeight: 28; source: mapCard.event.countryCode ? "../flags/" + mapCard.event.countryCode + ".png" : ""; fillMode: Image.PreserveAspectFit }
                                 ColumnLayout {
                                     Layout.fillWidth: true; spacing: 3
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { Layout.fillWidth: true; text: mapCard.event.honeypot; color: mapCard.accent; font.pixelSize: 17; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                        Text { Layout.fillWidth: true; text: mapCard.event.honeypot; color: Theme.text; font.pixelSize: 17; elide: Text.ElideRight; textFormat: Text.PlainText }
                                         Text { objectName: "mapTimestamp"; text: Theme.time(mapCard.event.timestamp); color: Theme.text; font.family: uiMonoFamily; font.pixelSize: 18 }
                                     }
-                                    Text { Layout.fillWidth: true; text: mapCard.event.sourceIp; color: Theme.key; font.family: uiMonoFamily; font.pixelSize: 16; elide: Text.ElideRight; textFormat: Text.PlainText }
-                                    Text { Layout.fillWidth: true; text: mapCard.event.reputation; color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        ServicePill { label: Theme.service(mapCard.event); accent: Theme.familyColor(mapCard.event.family) }
+                                        ReputationPill { Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.maximumWidth: implicitWidth; label: mapCard.event.reputation || "" }
+                                        Item { Layout.fillWidth: true }
+                                    }
                                 }
                             }
                             TapHandler { onTapped: root.openEvent(mapCard.event.identity) }

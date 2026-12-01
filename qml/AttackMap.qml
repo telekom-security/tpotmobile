@@ -7,6 +7,8 @@ Item {
     objectName: "attackMap"
     property bool compact: false
     property bool animationsEnabled: true
+    // Space kept free for the event cards overlaying the bottom of the map.
+    property real labelBottomMargin: 128
     property int nextFlight: 0
     readonly property int eventRevision: backend.state.eventsRevision
     readonly property var destinationEvent: backend.state.recentEvents.find(event => typeof event.destinationLatitude === "number" && typeof event.destinationLongitude === "number")
@@ -42,7 +44,7 @@ Item {
             let box
             for (let attempt = 0; attempt < 17; ++attempt) {
                 const offset = attempt === 0 ? 0 : Math.ceil(attempt / 2) * step * (attempt % 2 ? 1 : -1)
-                const y = Math.max(72, Math.min(height - 128 - label.height, anchorY - 4 + offset))
+                const y = Math.max(72, Math.min(height - labelBottomMargin - label.height, anchorY - 4 + offset))
                 box = {x: x, y: y, width: label.width, height: label.height}
                 if (!placed.some(other => box.x < other.x + other.width + 6 && box.x + box.width + 6 > other.x && box.y < other.y + other.height + 6 && box.y + box.height + 6 > other.y))
                     break
@@ -71,7 +73,7 @@ Item {
             const known = typeof event.destinationLatitude === "number" && typeof event.destinationLongitude === "number"
             const source = project(event.latitude, event.longitude)
             const target = known ? project(event.destinationLatitude, event.destinationLongitude) : source
-            flights.itemAt(nextFlight).start(source, target, known, Theme.serviceColor(event.protocol))
+            flights.itemAt(nextFlight).start(source, target, known, event.family)
             nextFlight = (nextFlight + 1) % 3
             if (++started === 3)
                 break
@@ -82,6 +84,7 @@ Item {
     onEventRevisionChanged: Qt.callLater(layoutLabels)
     onWidthChanged: { stopAnimations(); Qt.callLater(layoutLabels) }
     onHeightChanged: { stopAnimations(); Qt.callLater(layoutLabels) }
+    onLabelBottomMarginChanged: Qt.callLater(layoutLabels)
     Rectangle { anchors.fill: parent; color: Theme.background }
     Image {
         id: image
@@ -100,7 +103,7 @@ Item {
             objectName: "mapMarker"
             required property string identity
             required property string honeypot
-            required property string protocol
+            required property string family
             required property var latitude
             required property var longitude
             required property int index
@@ -113,7 +116,7 @@ Item {
                 anchors.fill: parent
                 visible: markerLabel.visible
                 ShapePath {
-                    strokeColor: Theme.serviceColor(marker.protocol)
+                    strokeColor: Theme.familyColor(marker.family)
                     strokeWidth: 1
                     fillColor: "transparent"
                     startX: 24; startY: 24
@@ -123,7 +126,7 @@ Item {
                     }
                 }
             }
-            Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.serviceColor(marker.protocol) }
+            Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.familyColor(marker.family) }
             Text {
                 id: markerLabel
                 objectName: "mapLabel"

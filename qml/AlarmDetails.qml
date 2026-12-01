@@ -18,7 +18,7 @@ Flickable {
             return []
         const base = [
             {label: "SOURCE IP", value: event.sourceIp || "Unknown", accent: Theme.key},
-            {label: "SERVICE", value: Theme.service(event), accent: Theme.serviceColor(event.protocol)},
+            {label: "SERVICE", value: Theme.service(event), accent: Theme.familyColor(event.family)},
             {label: "REPUTATION", value: event.reputation || "Unknown", accent: Theme.warn}
         ]
         if (!compact || expanded)

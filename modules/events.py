@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
 import math
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, NamedTuple
 
 from elasticsearch import NotFoundError
 
@@ -33,15 +33,47 @@ DETAIL_FIELDS = {
     "url": "URL", "plugin": "Plugin", "request.requestURI": "Request URI",
     "request.userAgent": "User agent",
 }
-PORTS = {
-    20: "FTP", 21: "FTP", 22: "SSH", 2222: "SSH", 23: "TELNET", 2223: "TELNET",
-    25: "EMAIL", 110: "EMAIL", 143: "EMAIL", 993: "EMAIL", 995: "EMAIL",
-    53: "DNS", 80: "HTTP", 81: "HTTP", 8080: "HTTP", 8888: "HTTP",
-    443: "HTTPS", 8443: "HTTPS", 161: "SNMP", 445: "SMB", 631: "PRINTER",
-    9100: "PRINTER", 1433: "DATABASE", 1521: "DATABASE", 3306: "DATABASE",
-    3389: "RDP", 5060: "VOIP", 5061: "VOIP", 5555: "ANDROID", 5900: "VNC",
-    6379: "REDIS", 2575: "MEDICAL", 11112: "MEDICAL",
+# Source: t-pot-attack-map/tpot_catalog.py at a2f737c9. Names here use display casing.
+SERVICE_PORTS = {
+    "shell": {"SSH": (22, 2222), "Telnet": (23, 2223), "ADB": (5555,)},
+    "web": {"HTTP": (80, 81, 8080, 8888), "HTTPS": (443, 8443)},
+    "files": {"FTP-DATA": (20,), "FTP": (21,), "TFTP": (69,), "RPC": (135,),
+              "LDAP": (389,), "SMB": (445,), "NFS": (1025,)},
+    "desktop": {"RDP": (3389,), "VNC": (5900,)},
+    "data": {"SQL": (1433,), "Oracle": (1521,), "MySQL": (3306,), "PostgreSQL": (5432,),
+             "Redis": (6379,), "Elasticsearch": (9200,), "Memcached": (11211,), "MongoDB": (27017,)},
+    "ics": {"DICOM": (104, 11112), "Modbus": (502,), "IPMI": (623,), "IPP": (631,),
+            "MQTT": (1883,), "IEC104": (2404,), "HL7": (2575,), "JetDirect": (9100,),
+            "Industrial": (10001,), "SCADA": (50100,)},
+    "mail": {"SMTP": (25,), "POP3": (110,), "IMAP": (143,), "SMTPS": (465,),
+             "Email": (587,), "IMAPS": (993,), "POP3S": (995,)},
+    "network": {"CHARGEN": (19,), "WINS": (42,), "DNS": (53,), "DHCP": (67,),
+                "NTP": (123,), "SNMP": (161,), "SSDP": (1900,)},
+    "vpn": {"SOCKS": (1080,), "PPTP": (1723,), "IPsec": (5000,)},
+    "voice": {"SIP": (5060, 5061), "XMPP": (5222, 5269), "IRC": (6667,)},
+    "cloud": {"Docker": (2375, 2376), "Kubernetes": (6443,)},
 }
+PORTS = {port: (protocol, family) for family, services in SERVICE_PORTS.items()
+         for protocol, ports in services.items() for port in ports}
+
+
+class TargetService(NamedTuple):
+    protocol: str
+    family: str
+    port: str
+
+
+def target_service(value: object) -> TargetService:
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal():
+            digits = value.lstrip("0") or "0"
+            if len(digits) <= 5:
+                value = int(digits)
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 65535:
+        return TargetService("Other", "other", "")
+    protocol, family = PORTS.get(value, ("Other", "other"))
+    return TargetService(protocol, family, str(value))
 
 
 def field(source: Mapping[str, Any], name: str) -> Any:
@@ -80,7 +112,7 @@ class Event:
     country: str
     country_code: str
     source_ip: str
-    protocol: str
+    target: TargetService
     latitude: float | None
     longitude: float | None
     details: tuple[tuple[str, str], ...]
@@ -92,10 +124,10 @@ class Event:
             "identity": self.identity, "timestamp": self.timestamp,
             "honeypot": self.honeypot, "country": self.country,
             "countryCode": self.country_code, "sourceIp": self.source_ip,
-            "protocol": self.protocol,
+            **self.target._asdict(),
             "latitude": self.latitude, "longitude": self.longitude,
             "details": [{"label": label, "value": value} for label, value in self.details],
-            "reputation": dict(self.details).get("Reputation", "Unknown"),
+            "reputation": dict(self.details).get("Reputation", ""),
             "username": dict(self.details).get("Username", ""),
             "password": dict(self.details).get("Password", ""),
             "command": next((value for label, value in self.details if label in ("Command", "Payload", "Request", "Request URI", "Data", "URL")), ""),
@@ -119,16 +151,7 @@ def normalize(hit: Mapping[str, Any]) -> Event:
     if len(code) != 2 or not code.isascii() or not code.isalpha():
         code = ""
     port = source.get("dest_port")
-    if isinstance(port, (str, int)) and not isinstance(port, bool):
-        try:
-            protocol = PORTS.get(int(port), text(port, 20))
-        except ValueError:
-            protocol = "OTHER"
-    else:
-        protocol = "OTHER"
     honeypot = text(source.get("type"), 100) or "Unknown"
-    if honeypot in ("Beelzebub", "Galah"):
-        protocol = "SSH / LLM" if honeypot == "Beelzebub" else "HTTP / LLM"
     details = [
         ("Timestamp", event_time.astimezone().isoformat(timespec="seconds")),
         ("Country", text(field(source, "geoip.country_name")) or "Unknown"),
@@ -140,6 +163,8 @@ def normalize(hit: Mapping[str, Any]) -> Event:
         ("Port", text(port)), ("Honeypot", honeypot),
         ("Host", text(source.get("t-pot_hostname"))),
     ]
+    if honeypot in ("Beelzebub", "Galah"):
+        details.append(("LLM interface", "SSH / LLM" if honeypot == "Beelzebub" else "HTTP / LLM"))
     details.extend((label, text(field(source, key))) for key, label in DETAIL_FIELDS.items())
     return Event(
         identity=f"{hit['_index']}/{hit['_id']}",
@@ -147,7 +172,7 @@ def normalize(hit: Mapping[str, Any]) -> Event:
         honeypot=honeypot,
         country=text(field(source, "geoip.country_name")) or "Unknown",
         country_code=code, source_ip=text(source.get("src_ip")),
-        protocol=protocol or "OTHER",
+        target=target_service(port),
         latitude=coordinate(field(source, "geoip.latitude"), 90),
         longitude=coordinate(field(source, "geoip.longitude"), 180),
         details=tuple((label, value) for label, value in details if value),
@@ -295,7 +320,7 @@ class Acquisition:
                           for bucket in selected["countries"]["buckets"]],
             "honeypots": [{"name": bucket["key"], "count": bucket["doc_count"]}
                          for bucket in selected["honeypots"]["buckets"]],
-            "services": [{"name": f"{PORTS.get(int(bucket['key']), 'OTHER')} / {bucket['key']}", "count": bucket["doc_count"]}
+            "services": [{**target_service(bucket["key"])._asdict(), "count": bucket["doc_count"]}
                          for bucket in selected["services"]["buckets"]],
         }
 
